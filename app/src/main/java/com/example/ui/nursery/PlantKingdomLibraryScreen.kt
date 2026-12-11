@@ -444,7 +444,9 @@ fun PlantKingdomLibraryScreen(
 
                 // Plant Species List
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("plant_kingdom_lazy_column"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {

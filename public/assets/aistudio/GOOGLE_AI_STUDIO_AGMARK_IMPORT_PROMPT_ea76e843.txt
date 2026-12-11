@@ -1,0 +1,89 @@
+KRISHAK SATHI — AGMARK BUSINESS DIRECTORY (TWO UPLOADED PDFs)
+
+ROLE: Senior React/TypeScript engineer, Firebase/Firestore engineer, document-processing engineer, data-quality auditor, and UX designer.
+
+MISSION:
+Upgrade the EXISTING KRISHAK SATHI application. Integrate the two AGMARK Certificate of Authorization (CA) holder lists into a searchable, source-attributed agricultural business directory. DO NOT create a new application, reset Firebase, overwrite existing accounts, or break current modules.
+
+FILES ALREADY PROVIDED BY USER:
+A. "Certificate of Authorization holders for domestic trade under AGMARK as on 28.09.2026 (3).pdf" — 143 pages, serial numbers 1–3879.
+B. "List of Certificate of Authorization holders for Export trade under AGMARK as on 28.09.2026 (1).pdf" — 6 pages, scanned/image-only, serial numbers 1–177 visible in the document.
+
+ALSO AVAILABLE:
+- AGMARK_Domestic_3879_Records.jsonl: structured domestic records extracted from PDF A.
+- AGMARK_Import_Manifest.json: counts and data-quality report.
+- AGMARK_West_Bengal_70_Records.json: optional West Bengal-first preview.
+- Optional CSV files for human review.
+
+CRITICAL DATA TRUTH:
+- The PDFs are lists of AGMARK Certificate of Authorization holders, NOT lists of registered KRISHAK SATHI users, currently active buyers, currently available sellers, or automatically approved business partners.
+- "CA valid up to" is the date PRINTED in the document; do not claim the authorization is currently active without checking an authoritative current source.
+- Source snapshot date: 28 September 2026. Always display it.
+- DO NOT invent company names, CA numbers, contacts, addresses, products, certificates, verification, availability, stock, prices, or GPS coordinates.
+- Never create fake customer accounts, automatic partner registrations, messaging relationships, or live order buttons from these lists.
+- Do not modify existing user roles or administrator permissions.
+
+STAGE 1 — AUDIT AND SAFE INTEGRATION
+1. Inspect the existing React, Firebase and navigation code.
+2. Determine whether the project already has a Business Directory, Partner Directory or AGMARK section.
+3. Reuse existing UI and navigation; do not duplicate modules.
+4. Preserve current Firebase, login, AI assistant, nursery marketplace, machinery, order tracking, weather, and Bengali/Hindi/English support.
+5. Add a dedicated Firestore collection named agmark_authorization_holders. Keep it separate from users, partners, products and orders.
+6. Prepare indexes for trade_type + state, CA number, and paginated search. Use a server-side search strategy if Firestore query limitations require it.
+
+STAGE 2 — IMPORT DOMESTIC PDF DATA
+1. Use AGMARK_Domestic_3879_Records.jsonl as the initial structured source for PDF A, if supplied.
+2. Validate that there are exactly 3,879 records with unique CA numbers and serial numbers 1 through 3,879.
+3. Validate all mandatory fields and preserve the original source text and source page.
+4. Records with review_flags require source-page review; do not silently invent or correct missing information.
+5. Use deterministic document IDs and idempotent batch import. Use Firebase Admin SDK only in a trusted server/admin environment. Never expose service-account credentials in the Android/web client.
+6. Start with dry-run, preview 20 sample records, then request approval before committing production writes.
+7. Importing these records must NOT enable ordering, payments, messaging, or registered-partner badges.
+
+STAGE 3 — EXTRACT SCANNED EXPORT PDF DATA
+1. PDF B is an image-only 6-page table; do NOT pretend that text extraction succeeded if it did not.
+2. Use supported multimodal PDF/image document extraction or a trustworthy server-side OCR service to extract page by page.
+3. Expected serial numbers: 1–177. Validate every serial number is present once, with no invented or missing rows.
+4. Capture: state, regional office, sub office, packer name, packer address, email, contact, CA number, issued date, valid-up-to date, valid/expired text where present, commodity, and source page.
+5. Preserve the text as printed, and mark ambiguous cells as needs_review.
+6. Show an extraction QA table and request approval before any Firestore import.
+7. If OCR is not available or reliable, retain the export PDF as a viewable reference and mark export structured import PENDING. Never display zero results as if the export list is empty.
+
+STAGE 4 — BUSINESS DIRECTORY UI
+Create or extend an existing "AGMARK Business Directory" screen inside the CONNECT / BUSINESS NETWORK section.
+
+Provide:
+- Domestic / Export tabs.
+- Search by company name, CA number, commodity and state.
+- State selector, initially convenient for West Bengal and All India.
+- Sort and pagination.
+- Clean list cards with company name, state, relevant commodity, CA number, and source date.
+- Detail page with exact listed address, public contact details, issued date, valid-up-to date, lab/brand fields when present, and source page.
+- Visible notice: "Listed in AGMARK document dated 28 Sep 2026. Current authorization and business activity not independently verified."
+- Bengali, Hindi and English UI labels. Preserve original business names and certificate numbers.
+- Contact buttons only for valid public business contacts; never invent them.
+- No fake live availability, ratings, registered badges, stock or order buttons.
+- A separate optional "Claim this Business" workflow for genuine representatives, requiring verification and admin approval before linking a directory entry to a KRISHAK SATHI partner account.
+- Reporting/correction process for inaccurate listings.
+
+STAGE 5 — OPTIONAL FUTURE MARKETPLACE LINKING
+Only after a business representative registers, passes verification and explicitly enables commerce may the app link its AGMARK directory record to a genuine partner profile. Keep the historical source record immutable. Never equate AGMARK listing with marketplace seller approval.
+
+STAGE 6 — SECURITY AND QUALITY
+- Firestore read rules must follow app policy; only admins may import/edit source registry entries.
+- Validate all imported strings and prevent injection/XSS.
+- Respect privacy and provide correction/reporting functionality.
+- Use indexes/pagination; do not load thousands of records into a single mobile screen.
+- Test filtering by West Bengal and other states, searching by CA number and commodity, missing contact handling, language switching, Android mobile layouts, and app navigation.
+- Check 20 domestic records against their original source pages and sample all export pages before approval.
+
+FINAL REPORT:
+- Number of domestic records imported (expected 3,879, but report actual).
+- Number of export records extracted, verified and imported (expected 177 if complete; do not fabricate).
+- Number of rows needing review.
+- Collection name and indexes.
+- Screens/files changed.
+- Tests passed, failed or not tested.
+- Remaining work and safe next steps.
+
+FIRST ACTION: Audit the existing app and show an import preview. Do NOT write to production Firestore until I approve the import plan and quality checks.

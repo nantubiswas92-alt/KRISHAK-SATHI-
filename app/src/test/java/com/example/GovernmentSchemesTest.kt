@@ -7,8 +7,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -306,11 +308,17 @@ class GovernmentSchemesTest {
         composeRule.onNodeWithTag("scheme_offline_cache_badge").assertIsDisplayed()
         composeRule.onNodeWithTag("scheme_admin_add_btn").assertDoesNotExist()
 
-        // Bookmark Krishak Bandhu and filter by Saved Offline
+        // Scroll LazyColumn to Krishak Bandhu card, bookmark it, and filter by Saved Offline
+        composeRule.onNodeWithTag("schemes_lazy_column")
+            .performScrollToNode(hasTestTag("scheme_card_wb_krishak_bandhu"))
         composeRule.onNodeWithTag("scheme_bookmark_btn_wb_krishak_bandhu").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("schemes_lazy_column")
+            .performScrollToNode(hasTestTag("scheme_filter_saved_only"))
         composeRule.onNodeWithTag("scheme_filter_saved_only").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("schemes_lazy_column")
+            .performScrollToNode(hasTestTag("scheme_card_wb_krishak_bandhu"))
         composeRule.onNodeWithTag("scheme_card_wb_krishak_bandhu").assertIsDisplayed()
 
         // Click VISIT OFFICIAL WEBSITE -> opens https://krishakbandhu.wb.gov.in/

@@ -6,6 +6,7 @@ import com.example.data.ai.AgriKnowledgeEngine
 import com.example.data.ai.CropContextResolver
 import com.example.data.ai.FarmerAiContextBundle
 import com.example.data.ai.FarmerContextProvider
+import com.example.data.ai.MarketplaceAiSearchHelper
 import com.example.data.model.AiAssistantMode
 import com.example.data.model.AiGenerationResult
 import com.example.data.model.AppLanguage
@@ -23,13 +24,14 @@ class KrishakAiService(
     private val context: Context,
     private val adminRepository: AiAdminRepository = AiAdminRepository(context.applicationContext),
     private val orchestrator: DualAiOrchestrator = DualAiOrchestrator(adminRepository),
-    private val contextProvider: FarmerContextProvider = FarmerContextProvider(context.applicationContext)
+    private val contextProvider: FarmerContextProvider = FarmerContextProvider(context.applicationContext),
+    private val marketplaceHelper: MarketplaceAiSearchHelper = MarketplaceAiSearchHelper(context.applicationContext)
 ) {
 
     /**
-     * Full, grounded, crop-isolated, multi-turn agricultural intelligence call with
-     * canonical cropId mismatch detection, ICAR/BCKV/UBKV RAG, farmer/weather/expert context,
-     * and Gemini -> OpenAI backup failover.
+     * Full, grounded, crop-isolated, multi-turn SATHI AI agricultural intelligence call with
+     * canonical cropId mismatch detection, ICAR/BCKV/UBKV RAG, opt-in farm memory, live marketplace grounding,
+     * weather/expert context, and free-first Gemini failover.
      */
     suspend fun askFarmingQuestionDetailed(
         userId: String,
@@ -40,6 +42,7 @@ class KrishakAiService(
         language: AppLanguage,
         allowCropMismatchPrompt: Boolean = true,
         extraGroundingContext: String? = null,
+        useFarmerMemory: Boolean? = null,
         onStreamChunk: ((String) -> Unit)? = null
     ): KrishakAiResponseBundle {
         val selectedCrop = CropContextResolver.resolveByCropIdOrName(selectedCropIdOrName)
@@ -63,12 +66,15 @@ class KrishakAiService(
 
         val customDocs = adminRepository.getCustomKnowledgeDocsSync()
         val cfg = adminRepository.getCurrentConfig()
+        val resolvedUseFarmerMemory = useFarmerMemory ?: adminRepository.isFarmerMemoryEnabled(userId)
+
         val farmerBundle = contextProvider.loadFarmerContext(
             userId = userId,
             resolvedCrop = effectiveCrop,
             query = query,
             language = language,
-            includeWeather = cfg.enableWeatherContext
+            includeWeather = cfg.enableWeatherContext,
+            includeFarmerMemory = resolvedUseFarmerMemory
         )
 
         val rag = AgriKnowledgeEngine.retrieveGroundedContext(
@@ -79,10 +85,16 @@ class KrishakAiService(
             districtHint = farmerBundle.profile?.district
         )
 
+        val marketplaceMatch = marketplaceHelper.searchLiveInventoryForPrompt(
+            query = query,
+            resolvedCrop = effectiveCrop,
+            language = language
+        )
+
         val langInstruction = when (language) {
-            AppLanguage.BENGALI -> "Reply STRICTLY in simple, respectful, natural Bengali (বাংলা) for rural Indian farmers. Do NOT mix in Hindi or unrelated crops."
-            AppLanguage.HINDI -> "Reply STRICTLY in simple, clear Hindi (हिन्दी) for Indian farmers. Do NOT mix in Bengali or unrelated crops."
-            AppLanguage.ENGLISH -> "Reply STRICTLY in simple, clear, practical English. Do NOT mix Bengali or Hindi."
+            AppLanguage.BENGALI -> "Understand Bengali, Benglish (Roman Bengali), or Hindi/English rural phrasing, and reply STRICTLY in simple, respectful, natural Bengali (বাংলা) for Indian farmers. Do NOT mix in Hindi or unrelated crops."
+            AppLanguage.HINDI -> "Understand Hindi, Hinglish (Roman Hindi), or Bengali/English rural phrasing, and reply STRICTLY in simple, clear Hindi (हिन्दी) for Indian farmers. Do NOT mix in Bengali or unrelated crops."
+            AppLanguage.ENGLISH -> "Understand English, Hinglish, or Benglish farming phrasing, and reply STRICTLY in simple, clear, practical English. Do NOT mix Bengali or Hindi."
         }
 
         val qLower = query.lowercase()
@@ -131,21 +143,24 @@ class KrishakAiService(
         } else ""
 
         val systemInstruction = buildString {
-            append("You are KRISHAK AI, the intelligent agricultural advisor in KRISHAK SATHI.\n")
+            append("You are 'SATHI AI', the trusted, multilingual agricultural intelligence assistant inside KRISHAK SATHI (Tagline: Growing Together, Digitally).\n")
             append("STRICT HONESTY, CROP ACCURACY & SAFETY RULES:\n")
-            append("1. NEVER invent or guess chemical pesticide/herbicide doses, toxicity claims, phone numbers, or fake links.\n")
+            append("1. NEVER invent or guess chemical pesticide/herbicide doses, toxicity claims, phone numbers, lab readings, marketplace prices, or fake links.\n")
             append("2. Always prioritize safe, preventive, cultural, and biological/organic steps first (field sanitation, Neem oil, Trichoderma, pheromone/sticky traps, drainage).\n")
             append("3. Only mention verified chemical active ingredients/doses present in [VERIFIED AGRICULTURAL KNOWLEDGE BASE]; otherwise advise verifying label / KVK.\n")
             append("4. Focus STRICTLY on the resolved crop (${effectiveCrop?.getName(language) ?: "General Farming"}) and do NOT confuse or mix advice from other crops.\n")
-            append("5. State confidence/uncertainty honestly. If an attached photo or symptom description is unclear, ask targeted follow-up questions or request a clearer close-up photo.\n")
-            append("6. Weather note: Any weather metrics provided below are App Regional Reference Forecast (NOT live GPS weather station telemetry); state that basis clearly when mentioning weather.\n")
-            append("7. Structure practical problem/disease answers concisely using clear headings (Problem & Confidence, Causes/Other Possibilities, Immediate Safe Actions, Verified Prevention/Safety, When to Consult Expert + Verified Source reference).\n")
+            append("5. State confidence/uncertainty honestly. If an attached photo, soil parameter (NOT_TESTED), or symptom description is unclear, say so clearly and ask targeted follow-up questions.\n")
+            append("6. Weather honesty rule: Only cite weather numbers provided in [REAL PROVIDER WEATHER DATA] below, always state the provider source & update timestamp, mark forecasts/soil moisture as estimates rather than guarantees, and if weather data is marked [UNAVAILABLE] or [STALE], state that clearly and recommend checking Weather Screen or local KVK instead of guessing.\n")
+            append("7. Structure practical answers clearly for farmers using concise sections: Short Direct Summary, Root Causes / Assessment, Immediate Safe Steps, Next Prevention / Monitoring, and When to Consult Verified Experts.\n")
             append("8. Language policy: $langInstruction\n")
             if (rag.groundedContextPrompt.isNotBlank()) {
                 append(rag.groundedContextPrompt)
             }
             if (farmerBundle.promptBlock.isNotBlank()) {
                 append(farmerBundle.promptBlock)
+            }
+            if (marketplaceMatch.promptBlock.isNotBlank()) {
+                append(marketplaceMatch.promptBlock)
             }
             if (machineryBlock.isNotBlank()) {
                 append(machineryBlock)
@@ -154,6 +169,10 @@ class KrishakAiService(
                 append("\n").append(extraGroundingContext).append("\n")
             }
         }
+
+        val bypassCache = resolvedUseFarmerMemory ||
+            !extraGroundingContext.isNullOrBlank() ||
+            marketplaceMatch.hasMatches
 
         val genResult = orchestrator.execute(
             userId = userId,
@@ -166,6 +185,7 @@ class KrishakAiService(
             attachedBitmap = attachedBitmap,
             temperature = 0.35f,
             citations = rag.citations,
+            bypassCache = bypassCache,
             onStreamChunk = onStreamChunk
         )
 
@@ -206,22 +226,26 @@ class KrishakAiService(
         bitmap: Bitmap,
         cropIdOrName: String,
         landAreaInfo: String?,
-        language: AppLanguage
+        language: AppLanguage,
+        symptomDescription: String = ""
     ): KrishakAiResponseBundle {
         val resolvedCrop = CropContextResolver.resolveByCropIdOrName(cropIdOrName)
         val cropName = resolvedCrop?.getName(language) ?: cropIdOrName
         val cropId = resolvedCrop?.cropId ?: cropIdOrName
 
         val customDocs = adminRepository.getCustomKnowledgeDocsSync()
+        val useMemory = adminRepository.isFarmerMemoryEnabled(userId)
+        val querySeed = if (symptomDescription.isNotBlank()) "$cropName ${symptomDescription.take(120)}" else "$cropName leaf disease pest symptoms"
         val farmerBundle = contextProvider.loadFarmerContext(
             userId = userId,
             resolvedCrop = resolvedCrop,
-            query = "$cropName leaf disease pest symptoms",
+            query = querySeed,
             language = language,
-            includeWeather = adminRepository.getCurrentConfig().enableWeatherContext
+            includeWeather = adminRepository.getCurrentConfig().enableWeatherContext,
+            includeFarmerMemory = useMemory
         )
         val rag = AgriKnowledgeEngine.retrieveGroundedContext(
-            query = "$cropName disease pest deficiency blight",
+            query = "$cropName disease pest deficiency blight ${symptomDescription.take(120)}",
             resolvedCrop = resolvedCrop,
             language = language,
             customDocs = customDocs,
@@ -265,10 +289,11 @@ class KrishakAiService(
         }
 
         val systemInstruction = buildString {
-            append("You are Krishak AI Vision Plant Doctor. Strictly follow agricultural safety and visual honesty rules.\n")
+            append("You are SATHI AI Vision Crop Doctor inside KRISHAK SATHI. Strictly follow agricultural safety and visual honesty rules.\n")
             append("Do NOT hallucinate pests/diseases if the image is blurry, non-plant, or unclear — instead honestly report low confidence and request a clearer photo.\n")
             append("Crop: $cropName (canonical cropId: $cropId)\n")
             if (!landAreaInfo.isNullOrBlank()) append("Land Area: $landAreaInfo\n")
+            if (symptomDescription.isNotBlank()) append("Farmer's Observed Symptoms: ${symptomDescription.trim()}\n")
             if (rag.groundedContextPrompt.isNotBlank()) append(rag.groundedContextPrompt)
             if (farmerBundle.promptBlock.isNotBlank()) append(farmerBundle.promptBlock)
         }
@@ -283,7 +308,8 @@ class KrishakAiService(
             userPrompt = structureInstructions,
             attachedBitmap = bitmap,
             temperature = 0.25f,
-            citations = rag.citations
+            citations = rag.citations,
+            bypassCache = true
         )
 
         return KrishakAiResponseBundle(

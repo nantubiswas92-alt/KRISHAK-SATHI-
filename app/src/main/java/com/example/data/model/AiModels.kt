@@ -74,21 +74,28 @@ data class AiGenerationResult(
     val citations: List<AiSourceCitation> = emptyList(),
     val shouldSuggestGoogleSearch: Boolean = false,
     val cropMismatch: CropMismatchSuggestion? = null,
-    val failure: AiFailureInfo? = null
+    val failure: AiFailureInfo? = null,
+    val fromCache: Boolean = false,
+    val quotaExhaustedOfflineFallback: Boolean = false
 )
 
 data class AiAdminConfig(
     val primaryProvider: AiProviderKind = AiProviderKind.GEMINI,
     val backupProviderEnabled: Boolean = false,
-    val geminiModelName: String = "gemini-3.8-flash",
+    val geminiModelName: String = "gemini-4-hydrogen",
+    val fallbackGeminiModelName: String = "gemini-3.5-flash-lite",
     val openAiModelName: String = "gpt-4o-mini",
     val openAiProxyUrl: String = "",
-    val timeoutMs: Long = 35_000L,
+    val timeoutMs: Long = 25_000L,
+    val fallbackTimeoutMs: Long = 35_000L,
     val maxRetriesPerProvider: Int = 1,
     val rateLimitPerMinute: Int = 8,
     val dailyQuotaPerUser: Int = 80,
+    val monthlyBudgetUsd: Double = 5.0,
+    val budgetAlertPercent: Int = 80,
     val enableRagCitations: Boolean = true,
-    val enableWeatherContext: Boolean = true
+    val enableWeatherContext: Boolean = true,
+    val enableResponseCache: Boolean = true
 ) {
     fun hasValidOpenAiProxy(): Boolean {
         val trimmed = openAiProxyUrl.trim()
@@ -102,6 +109,17 @@ data class AiAdminStatusSnapshot(
     val geminiHealth: AiProviderHealth = AiProviderHealth.ONLINE,
     val openAiHealth: AiProviderHealth = AiProviderHealth.UNCONFIGURED,
     val lastError: String? = null
+)
+
+data class AiDailyStatsSnapshot(
+    val requestsToday: Int = 0,
+    val cacheHitsToday: Int = 0,
+    val failuresToday: Int = 0,
+    val tokensToday: Int = 0,
+    val tokensMonth: Int = 0,
+    val estimatedCostMonthUsd: Double = 0.0,
+    val budgetUsedPercent: Int = 0,
+    val budgetAlertTriggered: Boolean = false
 )
 
 data class VerifiedAgriKnowledgeRecord(
@@ -143,5 +161,12 @@ data class WeatherContextSnapshot(
     val humidity: String,
     val windSpeed: String,
     val advisorySummary: String,
-    val isLiveTelemetry: Boolean = false
+    val isLiveTelemetry: Boolean = false,
+    val sourceName: String = "",
+    val fetchedAtDisplay: String = "",
+    val forecastValidTime: String = "",
+    val isStaleCache: Boolean = false,
+    val windGustsSummary: String = "",
+    val soilMoistureModelNote: String = "",
+    val imdAlertSummary: String = ""
 )

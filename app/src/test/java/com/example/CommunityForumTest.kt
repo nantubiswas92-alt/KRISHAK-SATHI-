@@ -135,7 +135,7 @@ class CommunityForumTest {
         assertTrue("Muted user post must fail", blockedPost.isFailure)
 
         val blockedComment = repo.addComment(
-            postId = "starter_post_tea_mite",
+            postId = post.id,
             authorId = "farmer_u1",
             authorName = "Ramesh Mandal",
             authorRole = "FARMER",

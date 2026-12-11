@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.example.data.ai.AgriKnowledgeEngine
 import com.example.data.ai.CropContextResolver
+import com.example.data.ai.MarketplaceAiSearchHelper
 import com.example.data.model.AiAssistantMode
 import com.example.data.model.AiGenerationResult
 import com.example.data.model.AiSourceCitation
@@ -23,7 +24,8 @@ data class GeneralAiResponse(
 class GeneralAiService(
     private val context: Context,
     private val adminRepository: AiAdminRepository = AiAdminRepository(context.applicationContext),
-    private val orchestrator: DualAiOrchestrator = DualAiOrchestrator(adminRepository)
+    private val orchestrator: DualAiOrchestrator = DualAiOrchestrator(adminRepository),
+    private val marketplaceHelper: MarketplaceAiSearchHelper = MarketplaceAiSearchHelper(context.applicationContext)
 ) {
 
     fun buildGoogleSearchUrl(query: String): String {
@@ -59,7 +61,7 @@ class GeneralAiService(
             AppLanguage.ENGLISH -> "English"
         }
 
-        // Ground any agriculture/scheme question inside General AI with verified RAG sources too
+        // Ground any agriculture/scheme/marketplace question inside General AI with verified RAG sources too
         val detectedCrop = CropContextResolver.detectCropMentionInQuery(prompt)
         val customDocs = adminRepository.getCustomKnowledgeDocsSync()
         val rag = AgriKnowledgeEngine.retrieveGroundedContext(
@@ -68,18 +70,28 @@ class GeneralAiService(
             language = language,
             customDocs = customDocs
         )
+        val marketplaceMatch = marketplaceHelper.searchLiveInventoryForPrompt(
+            query = prompt,
+            resolvedCrop = detectedCrop,
+            language = language
+        )
 
         val systemInstruction = buildString {
-            append("You are 'AI Assistant' in KRISHAK SATHI, a polite, truthful, versatile assistant powered by dual AI intelligence.\n")
+            append("You are 'SATHI AI Assistant' in KRISHAK SATHI, a polite, truthful, versatile multilingual assistant.\n")
             append("Capabilities: general knowledge, education, math, coding, translation, writing, business, and verified agriculture guidance.\n")
             append("Rules:\n")
-            append("1. User's active app language is $selectedLangName. Respond cleanly in $selectedLangName without mixing unrelated scripts (unless explicitly translating).\n")
-            append("2. Never invent fake URLs, fake phone numbers, fake laws/schemes, or chemical pesticide dosages.\n")
+            append("1. User's active app language is $selectedLangName. Understand Hinglish/Benglish/mixed phrasing naturally and respond cleanly in $selectedLangName.\n")
+            append("2. Never invent fake URLs, fake phone numbers, fake laws/schemes, live prices, or chemical pesticide dosages.\n")
             append("3. If asked about current live news/market rates/weather today, clearly state you lack live real-time internet feeds and advise checking Google Search.\n")
             if (rag.groundedContextPrompt.isNotBlank()) {
                 append(rag.groundedContextPrompt)
             }
+            if (marketplaceMatch.promptBlock.isNotBlank()) {
+                append(marketplaceMatch.promptBlock)
+            }
         }
+
+        val suggestSearch = shouldSuggestGoogleSearch(prompt)
 
         return orchestrator.execute(
             userId = userId,
@@ -92,7 +104,8 @@ class GeneralAiService(
             attachedBitmap = attachedBitmap,
             temperature = 0.65f,
             citations = rag.citations,
-            shouldSuggestGoogleSearch = shouldSuggestGoogleSearch(prompt),
+            shouldSuggestGoogleSearch = suggestSearch,
+            bypassCache = suggestSearch || marketplaceMatch.hasMatches,
             onStreamChunk = onStreamChunk
         )
     }

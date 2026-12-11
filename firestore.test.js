@@ -1,6 +1,7 @@
 const { test, describe, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 const {
   initializeTestEnvironment,
   assertFails,
@@ -20,6 +21,7 @@ const {
   where,
   serverTimestamp,
   increment,
+  writeBatch,
 } = require(require.resolve("firebase/firestore", {
   paths: [
     process.cwd(),
@@ -430,8 +432,22 @@ describe("Krishak Sathi AI Intelligence Security Rules", () => {
       openAiProxyUrl: "http://insecure.example.com/proxy",
     })));
 
-    // Valid Admin write succeeds and signed-in farmer can read non-secret routing config
-    await assertSucceeds(setDoc(doc(admin, "ai_admin_config", "active"), validAiConfigPayload()));
+    // Reject invalid budget or alert percentage bounds
+    await assertFails(setDoc(doc(admin, "ai_admin_config", "active"), validAiConfigPayload({
+      budgetAlertPercent: 5,
+    })));
+    await assertFails(setDoc(doc(admin, "ai_admin_config", "active"), validAiConfigPayload({
+      monthlyBudgetUsd: -1,
+    })));
+
+    // Valid Admin write with free-first fallback, budget, and cache config succeeds
+    await assertSucceeds(setDoc(doc(admin, "ai_admin_config", "active"), validAiConfigPayload({
+      fallbackGeminiModelName: "gemini-3.5-flash-lite",
+      fallbackTimeoutMs: 35000,
+      monthlyBudgetUsd: 5.0,
+      budgetAlertPercent: 80,
+      enableResponseCache: true,
+    })));
     await assertSucceeds(getDoc(doc(farmer, "ai_admin_config", "active")));
   });
 
@@ -517,6 +533,60 @@ describe("Krishak Sathi AI Intelligence Security Rules", () => {
       reviewStatus: "REVIEWED",
       updatedAt: serverTimestamp(),
     }));
+  });
+
+  test("users/{userId}/soilReports enforces owner isolation, nullable optional lab params, bounds, and immutable createdAt", async () => {
+    const anon = testEnv.unauthenticatedContext().firestore();
+    const alice = farmerDb("farmer_alice");
+    const bob = farmerDb("farmer_bob");
+
+    const validSoilReport = {
+      plotName: "Matigara Tea Block A",
+      cropId: "tea",
+      soilType: "Acidic Alluvial",
+      ph: 5.0,
+      ecDsM: 0.42,
+      organicCarbonPct: 0.85,
+      nitrogenKgHa: null,
+      phosphorusKgHa: null,
+      potassiumKgHa: null,
+      sulphurPpm: null,
+      zincPpm: null,
+      boronPpm: null,
+      ironPpm: null,
+      labName: "Siliguri Soil Lab",
+      reportDate: "2026-12-08",
+      interpretationSummary: "pH 5.0 [OPTIMAL] — Nitrogen/P/K marked NOT_TESTED.",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(anon, "users", "farmer_alice", "soilReports", "soil_1"), validSoilReport));
+    await assertFails(setDoc(doc(bob, "users", "farmer_alice", "soilReports", "soil_1"), validSoilReport));
+    await assertFails(setDoc(doc(alice, "users", "farmer_alice", "soilReports", "soil_bad_ph"), {
+      ...validSoilReport,
+      ph: 20.0,
+    }));
+    await assertFails(setDoc(doc(alice, "users", "farmer_alice", "soilReports", "soil_ghost_id"), {
+      ...validSoilReport,
+      id: "soil_ghost_id",
+    }));
+
+    await assertSucceeds(setDoc(doc(alice, "users", "farmer_alice", "soilReports", "soil_1"), validSoilReport));
+    await assertSucceeds(getDoc(doc(alice, "users", "farmer_alice", "soilReports", "soil_1")));
+    await assertSucceeds(getDocs(collection(alice, "users", "farmer_alice", "soilReports")));
+    await assertFails(getDoc(doc(bob, "users", "farmer_alice", "soilReports", "soil_1")));
+
+    await assertSucceeds(updateDoc(doc(alice, "users", "farmer_alice", "soilReports", "soil_1"), {
+      nitrogenKgHa: 240.0,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(alice, "users", "farmer_alice", "soilReports", "soil_1"), {
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(deleteDoc(doc(bob, "users", "farmer_alice", "soilReports", "soil_1")));
+    await assertSucceeds(deleteDoc(doc(alice, "users", "farmer_alice", "soilReports", "soil_1")));
   });
 });
 
@@ -1306,6 +1376,1443 @@ describe("Krishak Sathi Trust, Anti-Fraud, Suspensions & Grievance Security Rule
     await assertFails(deleteDoc(doc(admin, "trust_audit_logs", "taudit_1")));
   });
 });
+
+describe("Krishak Sathi Private Farm Weather Locations Security Rules", () => {
+  test("farm_locations strictly isolates user GPS coordinates and validates lat/lon bounds", async () => {
+    const anon = testEnv.unauthenticatedContext().firestore();
+    const alice = farmerDb("farmer_alice");
+    const bob = farmerDb("farmer_bob");
+
+    const validLoc = {
+      userId: "farmer_alice",
+      label: "Matigara Paddy Plot",
+      state: "West Bengal",
+      district: "Darjeeling",
+      locality: "Siliguri",
+      pinCode: "734010",
+      latitude: 26.7100,
+      longitude: 88.4285,
+      isDefault: true,
+      soilType: "LOAM",
+      irrigationMethod: "DRIP",
+      alertsOptIn: true,
+      sourceType: "GPS",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(anon, "farm_locations", "loc_1"), validLoc));
+    await assertFails(setDoc(doc(bob, "farm_locations", "loc_spoof"), validLoc));
+    await assertFails(setDoc(doc(alice, "farm_locations", "loc_bad_lat"), {
+      ...validLoc,
+      latitude: 120.0,
+    }));
+
+    await assertSucceeds(setDoc(doc(alice, "farm_locations", "loc_1"), validLoc));
+    await assertSucceeds(getDoc(doc(alice, "farm_locations", "loc_1")));
+    await assertFails(getDoc(doc(bob, "farm_locations", "loc_1")));
+    await assertFails(updateDoc(doc(bob, "farm_locations", "loc_1"), {
+      label: "Hacked Plot",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(alice, "farm_locations", "loc_1"), {
+      alertsOptIn: false,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(deleteDoc(doc(bob, "farm_locations", "loc_1")));
+    await assertSucceeds(deleteDoc(doc(alice, "farm_locations", "loc_1")));
+  });
+});
+
+function sha256Hex(value) {
+  return crypto.createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+describe("Krishak Sathi Complete Nursery Buy, Sell, Order, OTP & Live Delivery Security Rules", () => {
+  test("nursery_applications prevents self-approval, id injection, and post-approval tampering", async () => {
+    const anon = testEnv.unauthenticatedContext().firestore();
+    const seller = farmerDb("nursery_seller_1");
+    const other = farmerDb("farmer_bob");
+    const admin = adminDb();
+
+    const appDoc = {
+      userId: "nursery_seller_1",
+      applicantName: "Sajal Roy",
+      nurseryNameBn: "সবুজ সাথী নার্সারি",
+      nurseryNameEn: "Sabuj Sathi Nursery",
+      phone: "9800112233",
+      district: "Darjeeling",
+      status: "PENDING",
+      appliedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(anon, "nursery_applications", "napp_1"), appDoc));
+    await assertFails(setDoc(doc(seller, "nursery_applications", "napp_bad_id"), { ...appDoc, id: "napp_bad_id" }));
+    await assertFails(setDoc(doc(seller, "nursery_applications", "napp_self_ok"), { ...appDoc, status: "APPROVED" }));
+    await assertSucceeds(setDoc(doc(seller, "nursery_applications", "napp_1"), appDoc));
+
+    await assertFails(getDoc(doc(other, "nursery_applications", "napp_1")));
+    await assertFails(updateDoc(doc(other, "nursery_applications", "napp_1"), { status: "APPROVED" }));
+    await assertFails(updateDoc(doc(seller, "nursery_applications", "napp_1"), { status: "APPROVED" }));
+
+    await assertSucceeds(updateDoc(doc(admin, "nursery_applications", "napp_1"), {
+      status: "APPROVED",
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(getDoc(doc(other, "nursery_applications", "napp_1")));
+    await assertFails(updateDoc(doc(seller, "nursery_applications", "napp_1"), { nurseryNameEn: "Tampered" }));
+  });
+
+  test("nursery_products allows only approved non-suspended sellers to create/edit products and protects stock against arbitrary edits", async () => {
+    const customer = farmerDb("farmer_alice");
+    const seller = farmerDb("nursery_seller_1");
+    const otherSeller = farmerDb("nursery_seller_2");
+    const admin = adminDb();
+
+    const productPayload = {
+      nurseryId: "napp_1",
+      sellerUserId: "nursery_seller_1",
+      nurseryName: "Sabuj Sathi Nursery",
+      productName: "Alphonso Mango Grafted Sapling",
+      category: "FRUIT_PLANTS",
+      variety: "Alphonso",
+      plantAge: "1 Year",
+      regularPrice: 240,
+      discountPrice: 199,
+      availableStock: 10,
+      reservedStock: 0,
+      deliveryCharge: 40,
+      deliveryAvailable: true,
+      deliveryRadiusKm: 25,
+      serviceAreasCsv: "Siliguri, Matigara",
+      isApproved: true,
+      status: "ACTIVE",
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(customer, "nursery_products", "prod_unauth"), {
+      ...productPayload,
+      sellerUserId: "farmer_alice",
+    }));
+    await assertFails(setDoc(doc(seller, "nursery_products", "prod_1"), productPayload));
+
+    await assertSucceeds(setDoc(doc(admin, "nursery_applications", "napp_1"), {
+      userId: "nursery_seller_1",
+      applicantName: "Sajal Roy",
+      nurseryNameBn: "সবুজ সাথী নার্সারি",
+      nurseryNameEn: "Sabuj Sathi Nursery",
+      status: "APPROVED",
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(setDoc(doc(seller, "nursery_products", "prod_1"), productPayload));
+    await assertSucceeds(updateDoc(doc(seller, "nursery_products", "prod_1"), {
+      regularPrice: 250,
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertFails(updateDoc(doc(otherSeller, "nursery_products", "prod_1"), {
+      regularPrice: 10,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(customer, "nursery_products", "prod_1"), {
+      availableStock: 2,
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(setDoc(doc(admin, "seller_suspensions", "nursery_seller_1"), {
+      sellerUserId: "nursery_seller_1",
+      businessName: "Sabuj Sathi Nursery",
+      isSuspended: true,
+      reason: "Quality violation",
+      suspendedByAdmin: ADMIN_EMAIL,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(seller, "nursery_products", "prod_2"), productPayload));
+  });
+
+  test("End-to-end atomic order placement, stock deduction/restoration, OTP privacy, delivery partner GPS tracking, cart, and notifications", async () => {
+    const customer = farmerDb("farmer_alice");
+    const stranger = farmerDb("farmer_bob");
+    const seller = farmerDb("nursery_seller_1");
+    const driver = farmerDb("delivery_driver_1");
+    const admin = adminDb();
+
+    await assertSucceeds(setDoc(doc(admin, "nursery_applications", "napp_1"), {
+      userId: "nursery_seller_1",
+      applicantName: "Sajal Roy",
+      nurseryNameBn: "সবুজ সাথী নার্সারি",
+      nurseryNameEn: "Sabuj Sathi Nursery",
+      status: "APPROVED",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(seller, "nursery_products", "prod_1"), {
+      nurseryId: "napp_1",
+      sellerUserId: "nursery_seller_1",
+      nurseryName: "Sabuj Sathi Nursery",
+      productName: "Darjeeling Mandarin Orange Sapling",
+      category: "FRUIT_PLANTS",
+      variety: "Darjeeling Loose Jacket",
+      plantAge: "1.5 Years",
+      regularPrice: 180,
+      availableStock: 5,
+      reservedStock: 0,
+      deliveryCharge: 50,
+      deliveryAvailable: true,
+      deliveryRadiusKm: 30,
+      serviceAreasCsv: "Siliguri, Kurseong",
+      isApproved: true,
+      status: "ACTIVE",
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    const cartPayload = {
+      userId: "farmer_alice",
+      productId: "prod_1",
+      nurseryId: "napp_1",
+      sellerUserId: "nursery_seller_1",
+      productName: "Darjeeling Mandarin Orange Sapling",
+      quantity: 2,
+      unitPrice: 180,
+    };
+    await assertFails(setDoc(doc(stranger, "users", "farmer_alice", "nursery_cart", "prod_1"), cartPayload));
+    await assertSucceeds(setDoc(doc(customer, "users", "farmer_alice", "nursery_cart", "prod_1"), cartPayload));
+    await assertSucceeds(setDoc(doc(customer, "user_notification_tokens", "farmer_alice"), {
+      userId: "farmer_alice",
+      fcmToken: "fcm_token_sample_alice",
+      notificationsEnabled: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(stranger, "user_notification_tokens", "farmer_alice")));
+
+    const dpPayload = {
+      userId: "delivery_driver_1",
+      fullName: "Bikash Das",
+      phone: "9876500112",
+      vehicleType: "Motorbike",
+      vehicleNumber: "WB-74-AB-1234",
+      licenseDocumentName: "DL_WB74_2026.pdf",
+      serviceArea: "Siliguri & Matigara",
+      district: "Darjeeling",
+      status: "PENDING",
+      isApproved: false,
+      isAvailable: false,
+      locationSharingConsent: false,
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+    await assertFails(setDoc(doc(driver, "delivery_partners", "delivery_driver_1"), {
+      ...dpPayload,
+      status: "APPROVED",
+      isApproved: true,
+    }));
+    await assertSucceeds(setDoc(doc(driver, "delivery_partners", "delivery_driver_1"), dpPayload));
+    await assertFails(updateDoc(doc(driver, "delivery_partners", "delivery_driver_1"), {
+      status: "APPROVED",
+      isApproved: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(admin, "delivery_partners", "delivery_driver_1"), {
+      status: "APPROVED",
+      isApproved: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(driver, "delivery_partners", "delivery_driver_1"), {
+      isAvailable: true,
+      locationSharingConsent: true,
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    const orderId = "ord_atomic_01";
+    const otpCode = "482913";
+    const otpHash = sha256Hex(`${orderId}:${otpCode}`);
+    const orderPayload = {
+      orderNumber: "KSN-20261128-0001",
+      customerId: "farmer_alice",
+      sellerUserId: "nursery_seller_1",
+      nurseryId: "napp_1",
+      nurseryName: "Sabuj Sathi Nursery",
+      customerName: "Alice Mondal",
+      customerPhone: "9800001111",
+      deliveryAddress: "Matigara Bazar, Siliguri",
+      fulfillmentMode: "HOME_DELIVERY",
+      items: [{ productId: "prod_1", productName: "Darjeeling Mandarin Orange Sapling", quantity: 2, unitPrice: 180 }],
+      subtotalAmount: 360,
+      deliveryCharge: 50,
+      totalAmount: 410,
+      status: "ORDER_PLACED",
+      paymentMethod: "CASH_ON_DELIVERY",
+      paymentStatus: "COD_PENDING",
+      deliveryPartnerId: "",
+      deliveryPartnerName: "",
+      deliveryPartnerPhone: "",
+      deliveryAssignmentStatus: "UNASSIGNED",
+      deliveryOtpHash: otpHash,
+      createdDateMillis: Date.now(),
+      updatedDateMillis: Date.now(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(customer, "nursery_orders", "ord_bad_status"), {
+      ...orderPayload,
+      status: "SELLER_ACCEPTED",
+    }));
+
+    const placeBatch = writeBatch(customer);
+    placeBatch.update(doc(customer, "nursery_products", "prod_1"), {
+      availableStock: 3,
+      reservedStock: 0,
+      status: "ACTIVE",
+      lastOrderId: orderId,
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    placeBatch.set(doc(customer, "nursery_orders", orderId), orderPayload);
+    placeBatch.set(doc(customer, "nursery_orders", orderId, "verification", "otp"), {
+      customerId: "farmer_alice",
+      otpCode,
+      otpHash,
+      createdAt: serverTimestamp(),
+    });
+    placeBatch.set(doc(customer, "nursery_order_notifications", `${orderId}_ORDER_PLACED_seller`), {
+      orderId,
+      recipientUserId: "nursery_seller_1",
+      eventType: "ORDER_PLACED",
+      title: "New Nursery Order",
+      body: "Order KSN-20261128-0001 placed.",
+      isRead: false,
+      createdAt: serverTimestamp(),
+    });
+    await assertSucceeds(placeBatch.commit());
+
+    await assertSucceeds(getDoc(doc(customer, "nursery_orders", orderId, "verification", "otp")));
+    await assertFails(getDoc(doc(stranger, "nursery_orders", orderId, "verification", "otp")));
+    await assertFails(getDoc(doc(seller, "nursery_orders", orderId, "verification", "otp")));
+    await assertFails(getDoc(doc(driver, "nursery_orders", orderId, "verification", "otp")));
+    await assertFails(getDoc(doc(stranger, "nursery_orders", orderId)));
+
+    await assertFails(updateDoc(doc(customer, "nursery_orders", orderId), {
+      status: "SELLER_ACCEPTED",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(customer, "nursery_orders", orderId), {
+      status: "DELIVERED",
+      paymentStatus: "COLLECTED",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(updateDoc(doc(seller, "nursery_orders", orderId), {
+      status: "SELLER_ACCEPTED",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(seller, "nursery_orders", orderId), {
+      status: "PACKING",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(seller, "nursery_orders", orderId), {
+      status: "READY_FOR_DISPATCH",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertFails(updateDoc(doc(seller, "nursery_orders", orderId), {
+      deliveryPartnerId: "delivery_driver_unapproved",
+      deliveryPartnerName: "Unapproved",
+      deliveryPartnerPhone: "9000000000",
+      deliveryAssignmentStatus: "ASSIGNED",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(updateDoc(doc(seller, "nursery_orders", orderId), {
+      deliveryPartnerId: "delivery_driver_1",
+      deliveryPartnerName: "Bikash Das",
+      deliveryPartnerPhone: "9876500112",
+      deliveryAssignmentStatus: "ASSIGNED",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(updateDoc(doc(driver, "nursery_orders", orderId), {
+      deliveryAssignmentStatus: "ACCEPTED",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(driver, "nursery_delivery_tracking", orderId), {
+      orderId,
+      deliveryPartnerId: "delivery_driver_1",
+      latitude: 26.7271,
+      longitude: 88.3953,
+      isTrackingActive: true,
+      statusSummary: "ACTIVE",
+      lastLocationTimestampMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(updateDoc(doc(driver, "nursery_orders", orderId), {
+      status: "PICKED_UP",
+      pickedUpAtMillis: Date.now(),
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(driver, "nursery_delivery_tracking", orderId), {
+      orderId,
+      deliveryPartnerId: "delivery_driver_1",
+      latitude: 26.7271,
+      longitude: 88.3953,
+      isTrackingActive: true,
+      statusSummary: "ACTIVE",
+      lastLocationTimestampMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(getDoc(doc(customer, "nursery_delivery_tracking", orderId)));
+    await assertFails(getDoc(doc(stranger, "nursery_delivery_tracking", orderId)));
+
+    await assertSucceeds(updateDoc(doc(driver, "nursery_orders", orderId), {
+      status: "OUT_FOR_DELIVERY",
+      outForDeliveryAtMillis: Date.now(),
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertFails(updateDoc(doc(driver, "nursery_orders", orderId), {
+      status: "DELIVERED",
+      paymentStatus: "COLLECTED",
+      verifiedOtpHash: sha256Hex(`${orderId}:000000`),
+      deliveredAtMillis: Date.now(),
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(driver, "nursery_orders", orderId), {
+      status: "DELIVERED",
+      paymentStatus: "COLLECTED",
+      verifiedOtpHash: otpHash,
+      deliveredAtMillis: Date.now(),
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertFails(updateDoc(doc(driver, "nursery_delivery_tracking", orderId), {
+      latitude: 26.7300,
+      longitude: 88.4000,
+      isTrackingActive: true,
+      lastLocationTimestampMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(driver, "nursery_delivery_tracking", orderId), {
+      isTrackingActive: false,
+      statusSummary: "STOPPED_DELIVERED",
+      updatedAt: serverTimestamp(),
+    }));
+
+    const cancelOrderId = "ord_cancel_02";
+    const cancelOtpHash = sha256Hex(`${cancelOrderId}:112233`);
+    const createCancelBatch = writeBatch(customer);
+    createCancelBatch.update(doc(customer, "nursery_products", "prod_1"), {
+      availableStock: 2,
+      reservedStock: 0,
+      status: "ACTIVE",
+      lastOrderId: cancelOrderId,
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    createCancelBatch.set(doc(customer, "nursery_orders", cancelOrderId), {
+      ...orderPayload,
+      orderNumber: "KSN-20261128-0002",
+      items: [{ productId: "prod_1", productName: "Darjeeling Mandarin Orange Sapling", quantity: 1, unitPrice: 180 }],
+      subtotalAmount: 180,
+      totalAmount: 230,
+      deliveryOtpHash: cancelOtpHash,
+    });
+    await assertSucceeds(createCancelBatch.commit());
+
+    const restoreBatch = writeBatch(customer);
+    restoreBatch.update(doc(customer, "nursery_orders", cancelOrderId), {
+      status: "CANCELLED_BY_CUSTOMER",
+      cancellationReason: "Changed delivery plan",
+      updatedDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    restoreBatch.update(doc(customer, "nursery_products", "prod_1"), {
+      availableStock: 3,
+      reservedStock: 0,
+      status: "ACTIVE",
+      lastOrderId: cancelOrderId,
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(restoreBatch.commit());
+
+    await assertFails(updateDoc(doc(customer, "nursery_products", "prod_1"), {
+      availableStock: 4,
+      reservedStock: 0,
+      status: "ACTIVE",
+      lastOrderId: cancelOrderId,
+      updatedAtMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    }));
+  });
+});
+
+describe("Connect Everyone Ecosystem & Role Privacy Rules", () => {
+  test("Partner registrations remain private, reject ADMINISTRATOR escalation, and Admin approval/suspension syncs public_partners", async () => {
+    const alice = farmerDb("partner_alice");
+    const bob = farmerDb("farmer_bob");
+    const admin = adminDb();
+    const now = Date.now();
+
+    const baseReg = {
+      userId: "partner_alice",
+      applicantName: "Alice Sarkar",
+      businessName: "Teesta Agri Solutions",
+      contactPhone: "9832001122",
+      whatsappPhone: "9832001122",
+      contactEmail: "alice@teestaagri.in",
+      businessLocation: "Sevoke Road, Siliguri",
+      district: "Darjeeling",
+      state: "West Bengal",
+      cityOrTown: "Siliguri",
+      pinCode: "734001",
+      serviceCategories: [
+        "NURSERY_SELLER",
+        "MACHINERY_DEALER",
+        "MACHINERY_RENTAL_OWNER",
+        "CROP_BUYER",
+        "AGRI_PRODUCT_DEALER",
+        "AGRICULTURAL_EXPERT",
+      ],
+      serviceArea: "Siliguri & Jalpaiguri",
+      serviceRadiusKm: 40,
+      expertiseSummary: "Horticulture & tea garden equipment",
+      qualifications: "B.Sc Agri",
+      languagesCsv: "bn,hi,en",
+      documentType: "Trade License",
+      licenseNumber: "SLG-2026-881",
+      gstNumber: "19AABCT1234A1Z5",
+      documentNotes: "Verified shop registration",
+      verificationDocumentNames: ["trade_license.pdf"],
+      status: "PENDING",
+      platformVerified: false,
+      approvedRoles: [],
+      adminNotes: "",
+      rejectionReason: "",
+      reviewedByAdminEmail: "",
+      submittedAtMillis: now,
+      reviewedAtMillis: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    // Self-escalation to ADMINISTRATOR or APPROVED must fail
+    await assertFails(setDoc(doc(alice, "partner_registrations", "reg_admin"), {
+      ...baseReg,
+      serviceCategories: ["ADMINISTRATOR"],
+    }));
+    await assertFails(setDoc(doc(alice, "partner_registrations", "reg_self_ok"), {
+      ...baseReg,
+      status: "APPROVED",
+      platformVerified: true,
+      approvedRoles: ["NURSERY_SELLER"],
+    }));
+
+    // Legitimate pending registration succeeds and stays invisible to other non-admin users
+    await assertSucceeds(setDoc(doc(alice, "partner_registrations", "reg_alice"), baseReg));
+    await assertFails(getDoc(doc(bob, "partner_registrations", "reg_alice")));
+
+    // Admin approves & publishes sanitized public partner profile
+    await assertSucceeds(updateDoc(doc(admin, "partner_registrations", "reg_alice"), {
+      status: "APPROVED",
+      platformVerified: true,
+      approvedRoles: ["NURSERY_SELLER", "AGRICULTURAL_EXPERT"],
+      reviewedByAdminEmail: ADMIN_EMAIL,
+      reviewedAtMillis: now + 1000,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(admin, "user_roles", "partner_alice"), {
+      userId: "partner_alice",
+      approvedRoles: ["FARMER_CUSTOMER", "NURSERY_SELLER", "AGRICULTURAL_EXPERT"],
+      platformVerified: true,
+      verifiedBusinessName: "Teesta Agri Solutions",
+      activeDashboardMode: "FARMER_DASHBOARD",
+      updatedByAdminEmail: ADMIN_EMAIL,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(admin, "public_partners", "partner_alice"), {
+      userId: "partner_alice",
+      businessName: "Teesta Agri Solutions",
+      roles: ["NURSERY_SELLER", "AGRICULTURAL_EXPERT"],
+      district: "Darjeeling",
+      state: "West Bengal",
+      cityOrTown: "Siliguri",
+      serviceArea: "Siliguri & Jalpaiguri",
+      serviceRadiusKm: 40,
+      platformVerified: true,
+      active: true,
+      suspended: false,
+      ratingAverage: 0.0,
+      ratingCount: 0,
+      updatedAtMillis: now,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Bob can read approved partner via sanitized public_partners, still CANNOT read partner_registrations
+    await assertSucceeds(getDoc(doc(bob, "public_partners", "partner_alice")));
+    await assertFails(getDoc(doc(bob, "partner_registrations", "reg_alice")));
+
+    // Admin suspends partner -> partner_registrations accepts SUSPENDED & public_partners hides profile
+    await assertSucceeds(updateDoc(doc(admin, "partner_registrations", "reg_alice"), {
+      status: "SUSPENDED",
+      platformVerified: false,
+      rejectionReason: "Policy audit pending",
+      reviewedByAdminEmail: ADMIN_EMAIL,
+      reviewedAtMillis: now + 2000,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(admin, "public_partners", "partner_alice"), {
+      userId: "partner_alice",
+      roles: ["NURSERY_SELLER"],
+      platformVerified: false,
+      active: false,
+      suspended: true,
+      updatedAtMillis: now + 2000,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(bob, "public_partners", "partner_alice")));
+  });
+
+  test("Conversations, real-time messages, user blocks, and quotation requests enforce strict participant isolation", async () => {
+    const alice = farmerDb("farmer_alice");
+    const partner = farmerDb("partner_siliguri");
+    const stranger = farmerDb("stranger_charlie");
+    const now = Date.now();
+    const convId = "farmer_alice_partner_siliguri_MACHINERY_m1";
+
+    // Self-conversation must fail
+    await assertFails(setDoc(doc(alice, "conversations", "self_conv"), {
+      participantIds: ["farmer_alice", "farmer_alice"],
+      contextType: "DIRECTORY",
+      status: "ACTIVE",
+      blockedByUserIds: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Participant creates conversation and exchanges messages
+    await assertSucceeds(setDoc(doc(alice, "conversations", convId), {
+      participantIds: ["farmer_alice", "partner_siliguri"],
+      participantNames: { farmer_alice: "Alice", partner_siliguri: "Siliguri Tractors" },
+      participantRoles: { farmer_alice: "Farmer", partner_siliguri: "Machinery Dealer" },
+      contextType: "MACHINERY",
+      contextId: "m1",
+      contextTitle: "Power Tiller 12HP",
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      lastMessageAtMillis: now,
+      unreadCount: { farmer_alice: 0, partner_siliguri: 0 },
+      blockedByUserIds: [],
+      status: "ACTIVE",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(setDoc(doc(alice, "conversations", convId, "messages", "msg_1"), {
+      conversationId: convId,
+      senderId: "farmer_alice",
+      senderName: "Alice",
+      text: "Is seasonal rental available in Matigara?",
+      attachmentName: "",
+      attachmentDownloadUrl: "",
+      attachmentMimeType: "",
+      clientCreatedAtMillis: now,
+      createdAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(stranger, "conversations", convId)));
+    await assertFails(setDoc(doc(stranger, "conversations", convId, "messages", "msg_bad"), {
+      conversationId: convId,
+      senderId: "stranger_charlie",
+      senderName: "Charlie",
+      text: "Intrusion",
+      attachmentName: "",
+      attachmentDownloadUrl: "",
+      attachmentMimeType: "",
+      clientCreatedAtMillis: now,
+      createdAt: serverTimestamp(),
+    }));
+
+    // Blocking stops further messages
+    await assertSucceeds(setDoc(doc(partner, "user_blocks", "partner_siliguri_farmer_alice"), {
+      blockerUserId: "partner_siliguri",
+      blockedUserId: "farmer_alice",
+      blockedUserName: "Alice",
+      reason: "Spam",
+      createdAtMillis: now,
+      createdAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(partner, "conversations", convId), {
+      blockedByUserIds: ["partner_siliguri"],
+      status: "BLOCKED",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(alice, "conversations", convId, "messages", "msg_blocked"), {
+      conversationId: convId,
+      senderId: "farmer_alice",
+      senderName: "Alice",
+      text: "Still sending",
+      attachmentName: "",
+      attachmentDownloadUrl: "",
+      attachmentMimeType: "",
+      clientCreatedAtMillis: now + 50,
+      createdAt: serverTimestamp(),
+    }));
+
+    // Quotation request participant boundaries
+    await assertSucceeds(setDoc(doc(alice, "quotation_requests", "qt_01"), {
+      requesterId: "farmer_alice",
+      requesterName: "Alice",
+      requesterPhone: "9800001111",
+      partnerId: "partner_siliguri",
+      partnerName: "Siliguri Tractors",
+      contextType: "NURSERY",
+      contextId: "prod_1",
+      itemTitle: "Darjeeling Mandarin Saplings",
+      requestedQty: "200",
+      unit: "plants",
+      targetPrice: 150,
+      location: "Matigara",
+      notes: "Bulk farm planting",
+      status: "OPEN",
+      partnerQuotedPrice: 0,
+      partnerResponseNote: "",
+      conversationId: convId,
+      createdAtMillis: now,
+      updatedAtMillis: now,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(stranger, "quotation_requests", "qt_01")));
+    await assertSucceeds(updateDoc(doc(partner, "quotation_requests", "qt_01"), {
+      status: "QUOTED",
+      partnerQuotedPrice: 145,
+      partnerResponseNote: "Confirmed ₹145 per sapling with delivery",
+      updatedAtMillis: now + 200,
+      updatedAt: serverTimestamp(),
+    }));
+  });
+
+  test("Expert consultations allow only approved Agricultural Experts or Admins to submit official advice, and partner reviews enforce transaction verification", async () => {
+    const farmer = farmerDb("farmer_alice");
+    const nonExpert = farmerDb("farmer_bob");
+    const expert = farmerDb("expert_sen");
+    const admin = adminDb();
+    const now = Date.now();
+
+    // Admin sets up verified Agricultural Expert role + public profile
+    await assertSucceeds(setDoc(doc(admin, "user_roles", "expert_sen"), {
+      userId: "expert_sen",
+      approvedRoles: ["FARMER_CUSTOMER", "AGRICULTURAL_EXPERT"],
+      platformVerified: true,
+      verifiedBusinessName: "Dr. A. Sen Agronomy Clinic",
+      activeDashboardMode: "PARTNER_DASHBOARD",
+      updatedByAdminEmail: ADMIN_EMAIL,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(admin, "public_partners", "expert_sen"), {
+      userId: "expert_sen",
+      businessName: "Dr. A. Sen Agronomy Clinic",
+      roles: ["AGRICULTURAL_EXPERT"],
+      district: "Jalpaiguri",
+      state: "West Bengal",
+      platformVerified: true,
+      active: true,
+      suspended: false,
+      ratingAverage: 0.0,
+      ratingCount: 0,
+      updatedAtMillis: now,
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Farmer submits OPEN consultation; cannot fabricate expertReply on create
+    await assertFails(setDoc(doc(farmer, "expert_consultations", "cons_fake"), {
+      farmerId: "farmer_alice",
+      cropName: "Boro Paddy",
+      symptomDescription: "Yellow leaf curl noticed in 2 bigha plot",
+      status: "OPEN",
+      expertReply: "Synthetic reply",
+      respondedByExpertId: "expert_sen",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(farmer, "expert_consultations", "cons_01"), {
+      farmerId: "farmer_alice",
+      farmerName: "Alice",
+      expertUserId: "expert_sen",
+      expertName: "Dr. A. Sen Agronomy Clinic",
+      cropName: "Boro Paddy",
+      district: "Jalpaiguri",
+      symptomDescription: "Yellow leaf streaks and stunted tillers in 2 bigha plot",
+      photoName: "",
+      photoDownloadUrl: "",
+      status: "OPEN",
+      expertReply: "",
+      respondedByExpertId: "",
+      respondedByExpertName: "",
+      conversationId: "",
+      createdAtMillis: now,
+      updatedAtMillis: now,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Unapproved user cannot read consultation desk or post expert reply
+    await assertFails(getDoc(doc(nonExpert, "expert_consultations", "cons_01")));
+    await assertFails(updateDoc(doc(nonExpert, "expert_consultations", "cons_01"), {
+      status: "ANSWERED",
+      expertReply: "Fake unofficial advice that must fail.",
+      respondedByExpertId: "farmer_bob",
+      respondedByExpertName: "Bob",
+      updatedAtMillis: now + 100,
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Approved AGRICULTURAL_EXPERT can read & publish verified answer
+    await assertSucceeds(getDoc(doc(expert, "expert_consultations", "cons_01")));
+    await assertSucceeds(updateDoc(doc(expert, "expert_consultations", "cons_01"), {
+      status: "ANSWERED",
+      expertReply: "Check potassium levels and apply recommended Tricyclazole foliar spray after rain clears.",
+      respondedByExpertId: "expert_sen",
+      respondedByExpertName: "Dr. A. Sen Agronomy Clinic",
+      updatedAtMillis: now + 500,
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Transaction-verified review: self-review & missing transactionId rejected; genuine review accepted
+    await assertFails(setDoc(doc(expert, "partner_reviews", "rev_self"), {
+      partnerId: "expert_sen",
+      reviewerUserId: "expert_sen",
+      reviewerName: "Dr Sen",
+      transactionType: "EXPERT_CONSULTATION",
+      transactionId: "cons_01",
+      rating: 5,
+      comment: "Self five stars",
+      verifiedTransaction: true,
+      createdAtMillis: now,
+      createdAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(farmer, "partner_reviews", "rev_01"), {
+      partnerId: "expert_sen",
+      reviewerUserId: "farmer_alice",
+      reviewerName: "Alice",
+      transactionType: "EXPERT_CONSULTATION",
+      transactionId: "cons_01",
+      rating: 5,
+      comment: "Accurate diagnosis saved our paddy nursery.",
+      verifiedTransaction: true,
+      createdAtMillis: now + 600,
+      createdAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(farmer, "public_partners", "expert_sen"), {
+      ratingAverage: 5.0,
+      ratingCount: 1,
+      updatedAtMillis: now + 600,
+      updatedAt: serverTimestamp(),
+    }));
+  });
+
+  test("Crop buyer offers (lastActionByUid), crop orders (disputeReason), and notification preferences sync succeed", async () => {
+    const farmer = farmerDb("farmer_alice");
+    const buyer = farmerDb("crop_buyer_rahim");
+
+    await assertSucceeds(setDoc(doc(farmer, "produce_listings", "crop_list_01"), {
+      farmerId: "farmer_alice",
+      farmerName: "Alice",
+      product: "Aman Paddy",
+      quantity: 15,
+      unit: "Quintal",
+      expectedPricePerUnit: 2300,
+      location: "Matigara, Darjeeling",
+      status: "ACTIVE",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(setDoc(doc(buyer, "buyer_offers", "offer_01"), {
+      listingId: "crop_list_01",
+      farmerId: "farmer_alice",
+      buyerId: "crop_buyer_rahim",
+      buyerName: "Rahim Traders",
+      buyerType: "Wholesaler",
+      buyerPhone: "9830001122",
+      offeredPricePerUnit: 2200,
+      status: "PENDING",
+      lastActionByUid: "crop_buyer_rahim",
+      notes: "Pickup within 2 days",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(updateDoc(doc(farmer, "buyer_offers", "offer_01"), {
+      status: "COUNTERED",
+      counterPricePerUnit: 2260,
+      lastActionByUid: "farmer_alice",
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(setDoc(doc(buyer, "orders", "crop_ord_01"), {
+      listingId: "crop_list_01",
+      farmerId: "farmer_alice",
+      farmerName: "Alice",
+      buyerId: "crop_buyer_rahim",
+      buyerName: "Rahim Traders",
+      product: "Aman Paddy",
+      quantity: 15,
+      unit: "Quintal",
+      agreedPricePerUnit: 2260,
+      totalAmount: 33900,
+      status: "CONFIRMED",
+      paymentMethod: "CASH_ON_DELIVERY",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertSucceeds(updateDoc(doc(buyer, "orders", "crop_ord_01"), {
+      status: "DISPUTED",
+      disputeReason: "Moisture weight variance during mandi check",
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Preferences-only merge create without pre-existing fcmToken succeeds
+    await assertSucceeds(setDoc(doc(farmer, "user_notification_tokens", "farmer_alice"), {
+      userId: "farmer_alice",
+      notificationsEnabled: true,
+      preferences: {
+        chatMessages: true,
+        cropOffers: true,
+        machineryInquiries: true,
+        nurseryOrders: true,
+        expertReplies: true,
+        partnerUpdates: true,
+      },
+      updatedAt: serverTimestamp(),
+    }));
+  });
+});
+
+describe("Phase 3 Super App Security Rules (Diary, Calendar, Plant Passports, Market Watch, Expert Forum)", () => {
+  test("farms, farm_activity_logs, farm_income_logs, and farming_calendar_tasks isolate private user data", async () => {
+    const alice = farmerDb("farmer_alice");
+    const bob = farmerDb("farmer_bob");
+
+    const farmDoc = {
+      userId: "farmer_alice",
+      name: "Teesta North Plot",
+      state: "West Bengal",
+      district: "Jalpaiguri",
+      areaValue: 2.5,
+      areaUnit: "bigha",
+      soilType: "LOAM",
+      irrigationType: "DRIP",
+      latitude: 26.54,
+      longitude: 88.72,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(bob, "farms", "farm_spoof"), farmDoc));
+    await assertSucceeds(setDoc(doc(alice, "farms", "farm_1"), farmDoc));
+    await assertFails(getDoc(doc(bob, "farms", "farm_1")));
+    await assertSucceeds(getDoc(doc(alice, "farms", "farm_1")));
+
+    // Backward-compatible crop creation with optional farmId
+    await assertSucceeds(setDoc(doc(alice, "farmer_crops", "crop_phase3_1"), {
+      farmerId: "farmer_alice",
+      farmId: "farm_1",
+      cropName: "Tomato",
+      plantingDate: "2026-11-20",
+      landArea: 2.5,
+      landUnit: "bigha",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    const incomeDoc = {
+      userId: "farmer_alice",
+      farmId: "farm_1",
+      cropId: "tomato",
+      cropName: "Tomato",
+      sourceType: "HARVEST_SALE",
+      amount: 14500,
+      incomeDateMillis: Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+    await assertSucceeds(setDoc(doc(alice, "farm_income_logs", "inc_1"), incomeDoc));
+    await assertFails(getDoc(doc(bob, "farm_income_logs", "inc_1")));
+
+    const taskDoc = {
+      userId: "farmer_alice",
+      farmId: "farm_1",
+      cropId: "tomato",
+      title: "Check lower leaves for early blight",
+      status: "PENDING",
+      scheduledDateMillis: Date.now() + 86400000,
+      updatedAt: serverTimestamp(),
+    };
+    await assertSucceeds(setDoc(doc(alice, "farming_calendar_tasks", "task_1"), taskDoc));
+    await assertFails(getDoc(doc(bob, "farming_calendar_tasks", "task_1")));
+  });
+
+  test("public_passport_cards strips all customer PII while plant_passports stays private", async () => {
+    const alice = farmerDb("farmer_alice");
+    const bob = farmerDb("farmer_bob");
+
+    await assertSucceeds(setDoc(doc(alice, "plant_passports", "pp_1"), {
+      ownerUserId: "farmer_alice",
+      publicToken: "pub_tok_9988776655",
+      speciesName: "Darjeeling Mandarin Orange",
+      varietyName: "Loose Jacket",
+      nurseryName: "Sabuj Sathi Nursery",
+      wateringIntervalDays: 3,
+      verifiedOrigin: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(bob, "plant_passports", "pp_1")));
+
+    // Reject public passport card containing PII like customerPhone or deliveryAddress
+    await assertFails(setDoc(doc(alice, "public_passport_cards", "pub_tok_9988776655"), {
+      ownerUserId: "farmer_alice",
+      publicToken: "pub_tok_9988776655",
+      speciesName: "Darjeeling Mandarin Orange",
+      wateringIntervalDays: 3,
+      customerPhone: "9800001111",
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Accept clean sanitized public passport card and allow signed-in scan
+    await assertSucceeds(setDoc(doc(alice, "public_passport_cards", "pub_tok_9988776655"), {
+      ownerUserId: "farmer_alice",
+      publicToken: "pub_tok_9988776655",
+      speciesName: "Darjeeling Mandarin Orange",
+      varietyName: "Loose Jacket",
+      nurseryName: "Sabuj Sathi Nursery",
+      wateringIntervalDays: 3,
+      sunlightGuide: "Full Morning Sun",
+      verifiedOrigin: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(getDoc(doc(bob, "public_passport_cards", "pub_tok_9988776655")));
+  });
+
+  test("forum expert answer badge cannot be spoofed and buyer_demand_requests requires verified CROP_BUYER role", async () => {
+    const alice = farmerDb("farmer_alice");
+    const expert = farmerDb("expert_sen");
+    const buyer = farmerDb("buyer_rahim");
+    const admin = adminDb();
+
+    await assertSucceeds(setDoc(doc(admin, "user_roles", "expert_sen"), {
+      userId: "expert_sen",
+      approvedRoles: ["FARMER_CUSTOMER", "AGRICULTURAL_EXPERT"],
+      platformVerified: true,
+      verifiedBusinessName: "Dr. Anirban Sen Agri Advisory",
+      activeDashboardMode: "PARTNER_DASHBOARD",
+      updatedByAdminEmail: ADMIN_EMAIL,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(admin, "user_roles", "buyer_rahim"), {
+      userId: "buyer_rahim",
+      approvedRoles: ["FARMER_CUSTOMER", "CROP_BUYER"],
+      platformVerified: true,
+      verifiedBusinessName: "Rahim Traders",
+      activeDashboardMode: "PARTNER_DASHBOARD",
+      updatedByAdminEmail: ADMIN_EMAIL,
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Farmer post succeeds with optional https imageUrl
+    await assertSucceeds(setDoc(doc(alice, "forum_posts", "post_img_1"), {
+      ...validPostPayload("farmer_alice"),
+      imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/leaf.jpg",
+    }));
+
+    // Non-expert spoofing isExpertAnswer == true fails
+    await assertFails(setDoc(doc(alice, "forum_posts/post_img_1/comments", "cmt_spoof"), {
+      postId: "post_img_1",
+      authorId: "farmer_alice",
+      authorName: "Alice",
+      authorRole: "FARMER",
+      content: "Trust me I am an expert",
+      moderationStatus: "APPROVED",
+      reportCount: 0,
+      moderationReason: "",
+      isExpertAnswer: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Approved AGRICULTURAL_EXPERT sets isExpertAnswer == true and marks verifiedExpertCommentId
+    await assertSucceeds(setDoc(doc(expert, "forum_posts/post_img_1/comments", "cmt_expert"), {
+      postId: "post_img_1",
+      authorId: "expert_sen",
+      authorName: "Dr. Anirban Sen",
+      authorRole: "EXPERT",
+      content: "Check underside of lower leaves for pale lesions before choosing biological spray.",
+      moderationStatus: "APPROVED",
+      reportCount: 0,
+      moderationReason: "",
+      isExpertAnswer: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(expert, "forum_posts", "post_img_1"), {
+      verifiedExpertCommentId: "cmt_expert",
+      updatedAt: serverTimestamp(),
+    }));
+
+    // Unapproved farmer cannot post buyer_demand_requests; approved CROP_BUYER can
+    const demandPayload = {
+      buyerId: "farmer_alice",
+      buyerName: "Alice",
+      cropName: "Tomato",
+      quantityText: "20 Quintal",
+      targetPricePerUnit: 2400,
+      district: "Darjeeling",
+      status: "OPEN",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await assertFails(setDoc(doc(alice, "buyer_demand_requests", "dem_unauth"), demandPayload));
+    await assertSucceeds(setDoc(doc(buyer, "buyer_demand_requests", "dem_1"), {
+      ...demandPayload,
+      buyerId: "buyer_rahim",
+      buyerName: "Rahim Traders",
+    }));
+  });
+
+  test("Agriculture Events: Admin-only creation/moderation & user eventTopics notification sync", async () => {
+    const alice = farmerDb("farmer_alice");
+    const admin = adminDb();
+
+    const validEvent = {
+      titleBn: "উত্তরবঙ্গ কৃষি মেলা",
+      titleHi: "उत्तर बंगाल कृषि मेला",
+      titleEn: "North Bengal Kisan Mela",
+      categoryCode: "EXHIBITION_MELA",
+      regionFocusCode: "NORTH_BENGAL",
+      dateStatusWire: "DATE_NOT_CONFIRMED",
+      confirmedDateIso: "",
+      lifecycleStatusWire: "PUBLISHED",
+      downloadAllowed: true,
+      isFeatured: true,
+      officialSourceUrl: "https://matirkatha.net",
+      customPhotoUrl: "",
+      updatedAt: serverTimestamp(),
+    };
+
+    // Unprivileged farmer cannot create or modify agri_events or event_media_assets
+    await assertFails(setDoc(doc(alice, "agri_events", "evt_nb_custom_1"), validEvent));
+
+    // Admin can publish valid event
+    await assertSucceeds(setDoc(doc(admin, "agri_events", "evt_nb_custom_1"), validEvent));
+
+    // Signed-in farmer can read PUBLISHED event
+    await assertSucceeds(getDoc(doc(alice, "agri_events", "evt_nb_custom_1")));
+
+    // Admin creating a DRAFT event is hidden from non-admin read
+    await assertSucceeds(setDoc(doc(admin, "agri_events", "evt_nb_draft_1"), {
+      ...validEvent,
+      lifecycleStatusWire: "DRAFT",
+    }));
+    await assertFails(getDoc(doc(alice, "agri_events", "evt_nb_draft_1")));
+
+    // Unconfirmed date event with non-empty confirmedDateIso fails validation
+    await assertFails(setDoc(doc(admin, "agri_events", "evt_invalid_date"), {
+      ...validEvent,
+      confirmedDateIso: "2026-11-12",
+    }));
+
+    // Gallery photo asset: non-admin fails; admin succeeds; RESTRICTED hidden from farmer
+    await assertFails(setDoc(doc(alice, "event_media_assets", "ph_1"), {
+      categoryCode: "FARMERS",
+      titleEn: "Siliguri Farmers",
+      mediaStatusWire: "APPROVED",
+      downloadAllowed: true,
+      remoteImageUrl: "",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(admin, "event_media_assets", "ph_1"), {
+      categoryCode: "FARMERS",
+      titleEn: "Siliguri Farmers",
+      mediaStatusWire: "RESTRICTED",
+      downloadAllowed: false,
+      remoteImageUrl: "",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(getDoc(doc(alice, "event_media_assets", "ph_1")));
+
+    // User can save eventTopics map inside user_notification_tokens/{uid}
+    await assertSucceeds(setDoc(doc(alice, "user_notification_tokens", "farmer_alice"), {
+      userId: "farmer_alice",
+      notificationsEnabled: true,
+      eventTopics: { awareness_days: true, harvest_festivals: false },
+      updatedAt: serverTimestamp(),
+    }));
+  });
+});
+
+describe("Krishak Sathi Administrative Locations & User Favourite Farms Security Rules", () => {
+  test("administrativeLocations allows signed-in reads and blocks non-admin writes", async () => {
+    const anon = testEnv.unauthenticatedContext().firestore();
+    const alice = farmerDb("farmer_alice");
+    const admin = adminDb();
+
+    const stateDoc = {
+      code: "WB",
+      name: "West Bengal",
+      nameBn: "পশ্চিমবঙ্গ",
+      nameHi: "पश्चिम बंगाल",
+      updatedAt: serverTimestamp(),
+    };
+    const districtDoc = {
+      code: "WB_DJ",
+      stateCode: "WB",
+      name: "Darjeeling",
+      latitude: 26.71,
+      longitude: 88.4285,
+      samplePinPrefix: "734",
+      updatedAt: serverTimestamp(),
+    };
+    const blockDoc = {
+      code: "WB_DJ_MATIGARA",
+      stateCode: "WB",
+      districtCode: "WB_DJ",
+      name: "Matigara",
+      latitude: 26.7165,
+      longitude: 88.3852,
+      updatedAt: serverTimestamp(),
+    };
+    const villageDoc = {
+      code: "WB_DJ_MATIGARA_PATHARGHATA",
+      stateCode: "WB",
+      districtCode: "WB_DJ",
+      blockCode: "WB_DJ_MATIGARA",
+      name: "Patharghata",
+      pinCode: "734010",
+      latitude: 26.734,
+      longitude: 88.368,
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(alice, "administrativeLocations", "india", "states", "WB"), stateDoc));
+    await assertSucceeds(setDoc(doc(admin, "administrativeLocations", "india", "states", "WB"), stateDoc));
+    await assertSucceeds(setDoc(doc(admin, "administrativeLocations", "india", "districts", "WB_DJ"), districtDoc));
+    await assertSucceeds(setDoc(doc(admin, "administrativeLocations", "india", "blocks", "WB_DJ_MATIGARA"), blockDoc));
+    await assertSucceeds(setDoc(doc(admin, "administrativeLocations", "india", "villages", "WB_DJ_MATIGARA_PATHARGHATA"), villageDoc));
+
+    await assertFails(getDocs(collection(anon, "administrativeLocations", "india", "states")));
+    await assertSucceeds(getDocs(collection(alice, "administrativeLocations", "india", "states")));
+    await assertSucceeds(getDocs(query(collection(alice, "administrativeLocations", "india", "districts"), where("stateCode", "==", "WB"))));
+    await assertSucceeds(getDocs(query(collection(alice, "administrativeLocations", "india", "blocks"), where("districtCode", "==", "WB_DJ"))));
+    await assertSucceeds(getDocs(query(collection(alice, "administrativeLocations", "india", "villages"), where("blockCode", "==", "WB_DJ_MATIGARA"))));
+  });
+
+  test("users/{userId}/favouriteFarms strictly enforces owner isolation, coordinate bounds, and createdAt immutability", async () => {
+    const anon = testEnv.unauthenticatedContext().firestore();
+    const alice = farmerDb("farmer_alice");
+    const bob = farmerDb("farmer_bob");
+
+    const validFarm = {
+      farmName: "Matigara Tea Plot",
+      state: "West Bengal",
+      district: "Darjeeling",
+      block: "Matigara",
+      village: "Patharghata",
+      stateCode: "WB",
+      districtCode: "WB_DJ",
+      blockCode: "WB_DJ_MATIGARA",
+      villageCode: "WB_DJ_MATIGARA_PATHARGHATA",
+      latitude: 26.734,
+      longitude: 88.368,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    // Unauthenticated and cross-user writes fail
+    await assertFails(setDoc(doc(anon, "users", "farmer_alice", "favouriteFarms", "farm_1"), validFarm));
+    await assertFails(setDoc(doc(bob, "users", "farmer_alice", "favouriteFarms", "farm_1"), validFarm));
+
+    // Invalid lat/lon and ghost id field fail
+    await assertFails(setDoc(doc(alice, "users", "farmer_alice", "favouriteFarms", "farm_bad_lat"), {
+      ...validFarm,
+      latitude: 110.0,
+    }));
+    await assertFails(setDoc(doc(alice, "users", "farmer_alice", "favouriteFarms", "farm_ghost"), {
+      ...validFarm,
+      id: "farm_ghost",
+      isVerified: true,
+    }));
+
+    // Owner create, list, get, partial update, and delete succeed; cross-user reads/updates/deletes fail
+    await assertSucceeds(setDoc(doc(alice, "users", "farmer_alice", "favouriteFarms", "farm_1"), validFarm));
+    await assertSucceeds(getDoc(doc(alice, "users", "farmer_alice", "favouriteFarms", "farm_1")));
+    await assertSucceeds(getDocs(collection(alice, "users", "farmer_alice", "favouriteFarms")));
+    await assertFails(getDoc(doc(bob, "users", "farmer_alice", "favouriteFarms", "farm_1")));
+    await assertFails(getDocs(collection(bob, "users", "farmer_alice", "favouriteFarms")));
+
+    await assertSucceeds(updateDoc(doc(alice, "users", "farmer_alice", "favouriteFarms", "farm_1"), {
+      farmName: "Matigara North Plot",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(alice, "users", "farmer_alice", "favouriteFarms", "farm_1"), {
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(deleteDoc(doc(bob, "users", "farmer_alice", "favouriteFarms", "farm_1")));
+    await assertSucceeds(deleteDoc(doc(alice, "users", "farmer_alice", "favouriteFarms", "farm_1")));
+  });
+});
+
+describe("Weather Reader Subcollections, Alerts & Cache Security Rules", () => {
+  test("users/{userId}/savedLocations enforces owner-only access, bounds, and immutable createdAt", async () => {
+    const anon = testEnv.unauthenticatedContext().firestore();
+    const alice = farmerDb("farmer_alice");
+    const bob = farmerDb("farmer_bob");
+
+    const validLoc = {
+      label: "Siliguri Primary Farm",
+      state: "West Bengal",
+      district: "Darjeeling",
+      locality: "Matigara",
+      pinCode: "734010",
+      latitude: 26.7271,
+      longitude: 88.3953,
+      isDefault: true,
+      sourceType: "MANUAL_CATALOG",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(anon, "users", "farmer_alice", "savedLocations", "loc_siliguri"), validLoc));
+    await assertFails(setDoc(doc(bob, "users", "farmer_alice", "savedLocations", "loc_siliguri"), validLoc));
+    await assertFails(setDoc(doc(alice, "users", "farmer_alice", "savedLocations", "loc_bad_coords"), {
+      ...validLoc,
+      latitude: 95.0,
+    }));
+    await assertFails(setDoc(doc(alice, "users", "farmer_alice", "savedLocations", "loc_ghost_id"), {
+      ...validLoc,
+      id: "loc_ghost_id",
+    }));
+
+    await assertSucceeds(setDoc(doc(alice, "users", "farmer_alice", "savedLocations", "loc_siliguri"), validLoc));
+    await assertSucceeds(getDoc(doc(alice, "users", "farmer_alice", "savedLocations", "loc_siliguri")));
+    await assertSucceeds(getDocs(collection(alice, "users", "farmer_alice", "savedLocations")));
+    await assertFails(getDoc(doc(bob, "users", "farmer_alice", "savedLocations", "loc_siliguri")));
+
+    await assertSucceeds(updateDoc(doc(alice, "users", "farmer_alice", "savedLocations", "loc_siliguri"), {
+      label: "Siliguri Tea Block",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(alice, "users", "farmer_alice", "savedLocations", "loc_siliguri"), {
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(deleteDoc(doc(bob, "users", "farmer_alice", "savedLocations", "loc_siliguri")));
+    await assertSucceeds(deleteDoc(doc(alice, "users", "farmer_alice", "savedLocations", "loc_siliguri")));
+  });
+
+  test("users/{userId}/weatherHistory allows owner create/read/delete but blocks updates and cross-user access", async () => {
+    const anon = testEnv.unauthenticatedContext().firestore();
+    const alice = farmerDb("farmer_alice");
+    const bob = farmerDb("farmer_bob");
+
+    const validHistory = {
+      locationLabel: "Siliguri",
+      latitude: 26.7271,
+      longitude: 88.3953,
+      sourceName: "MET Norway Locationforecast 2.0 (CC BY 4.0)",
+      providerTimestampIso: "2026-12-07T18:00:00Z",
+      tempC: 24.5,
+      precipitationMm: 0.4,
+      windSpeedKmh: 7.2,
+      fetchedAtMillis: 1765130400000,
+      createdAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(anon, "users", "farmer_alice", "weatherHistory", "hist_1"), validHistory));
+    await assertFails(setDoc(doc(bob, "users", "farmer_alice", "weatherHistory", "hist_1"), validHistory));
+    await assertSucceeds(setDoc(doc(alice, "users", "farmer_alice", "weatherHistory", "hist_1"), validHistory));
+    await assertSucceeds(getDoc(doc(alice, "users", "farmer_alice", "weatherHistory", "hist_1")));
+    await assertFails(getDoc(doc(bob, "users", "farmer_alice", "weatherHistory", "hist_1")));
+    await assertFails(updateDoc(doc(alice, "users", "farmer_alice", "weatherHistory", "hist_1"), {
+      tempC: 29.0,
+    }));
+    await assertSucceeds(deleteDoc(doc(alice, "users", "farmer_alice", "weatherHistory", "hist_1")));
+  });
+
+  test("weatherAlerts and weather_cache restrict writes to admin while allowing signed-in reads", async () => {
+    const anon = testEnv.unauthenticatedContext().firestore();
+    const alice = farmerDb("farmer_alice");
+    const admin = adminDb();
+
+    const validAlert = {
+      title: "Darjeeling District Thunderstorms Advisory",
+      severity: "YELLOW",
+      district: "Darjeeling",
+      state: "West Bengal",
+      sourceName: "India Meteorological Department (IMD)",
+      description: "Localized gusty wind bulletin from IMD.",
+      validUntilIso: "2026-12-08T18:00:00Z",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(alice, "weatherAlerts", "alert_darj_1"), validAlert));
+    await assertFails(setDoc(doc(admin, "weatherAlerts", "alert_bad_sev"), {
+      ...validAlert,
+      severity: "CRITICAL",
+    }));
+    await assertSucceeds(setDoc(doc(admin, "weatherAlerts", "alert_darj_1"), validAlert));
+    await assertSucceeds(getDoc(doc(alice, "weatherAlerts", "alert_darj_1")));
+    await assertFails(getDoc(doc(anon, "weatherAlerts", "alert_darj_1")));
+    await assertFails(deleteDoc(doc(alice, "weatherAlerts", "alert_darj_1")));
+    await assertSucceeds(deleteDoc(doc(admin, "weatherAlerts", "alert_darj_1")));
+
+    const validCache = {
+      coordinateKey: "26.7271,88.3953",
+      provider: "MET_NORWAY",
+      expiresAtMillis: 1765141200000,
+      fetchedAtMillis: 1765130400000,
+      etag: "W/\"metno-etag\"",
+      lastModified: "Mon, 07 Dec 2026 18:00:00 GMT",
+      payloadJson: "{\"properties\":{}}",
+      updatedAt: serverTimestamp(),
+    };
+
+    await assertFails(setDoc(doc(alice, "weather_cache", "met_no_siliguri"), validCache));
+    await assertSucceeds(setDoc(doc(admin, "weather_cache", "met_no_siliguri"), validCache));
+    await assertSucceeds(getDoc(doc(alice, "weather_cache", "met_no_siliguri")));
+    await assertFails(getDoc(doc(anon, "weather_cache", "met_no_siliguri")));
+    await assertSucceeds(updateDoc(doc(admin, "weather_cache", "met_no_siliguri"), {
+      expiresAtMillis: 1765152000000,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(deleteDoc(doc(admin, "weather_cache", "met_no_siliguri")));
+  });
+});
+
+
+
 
 
 

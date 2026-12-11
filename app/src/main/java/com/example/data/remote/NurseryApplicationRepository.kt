@@ -257,6 +257,25 @@ class NurseryApplicationRepository(private val context: Context) {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                if (updated.userId.isNotBlank()) {
+                    runCatching {
+                        val roleRef = firestore.collection("user_roles").document(updated.userId)
+                        roleRef.set(
+                            hashMapOf(
+                                "userId" to updated.userId,
+                                "approvedRoles" to FieldValue.arrayUnion(
+                                    com.example.data.model.AppUserRole.FARMER_CUSTOMER.code,
+                                    com.example.data.model.AppUserRole.NURSERY_SELLER.code
+                                ),
+                                "platformVerified" to true,
+                                "verifiedBusinessName" to updated.nurseryNameEn.ifBlank { updated.nurseryNameBn },
+                                "updatedByAdminEmail" to adminEmail,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            ),
+                            com.google.firebase.firestore.SetOptions.merge()
+                        ).await()
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -397,7 +416,6 @@ class NurseryApplicationRepository(private val context: Context) {
         if (firestore != null && runCatching { Firebase.auth.currentUser }.getOrNull() != null) {
             try {
                 val payload = hashMapOf<String, Any>(
-                    "id" to finalApp.id,
                     "userId" to finalApp.userId,
                     "applicantName" to finalApp.applicantName,
                     "mobileNumber" to finalApp.mobileNumber,

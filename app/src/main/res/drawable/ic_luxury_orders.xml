@@ -1,0 +1,33 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Bag handle -->
+    <path
+        android:pathData="M11.5,11V9a4.5,4.5 0,0 1,9 0v2"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:strokeColor="#D6B85D"/>
+    <!-- Bag body -->
+    <path android:pathData="M7.5,10.5h17l1.8,15.5a2,2 0,0 1,-2 2H7.7a2,2 0,0 1,-2 -2z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="6" android:startY="10" android:endX="26" android:endY="28" android:type="linear">
+                <item android:color="#276B4F" android:offset="0.0"/>
+                <item android:color="#183F30" android:offset="0.55"/>
+                <item android:color="#0E261D" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M7.5,10.5h17l1.8,15.5a2,2 0,0 1,-2 2H7.7a2,2 0,0 1,-2 -2z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#D6B85D"/>
+    <!-- Gold emblem clasp -->
+    <path
+        android:pathData="M12.5,16.5a3.5,3.5 0,0 0,7 0"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeColor="#F0D887"/>
+</vector>

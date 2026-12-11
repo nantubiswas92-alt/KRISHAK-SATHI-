@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Circular crest -->
+    <path
+        android:pathData="M16,3.5a12.5,12.5 0,1 1,0 25a12.5,12.5 0,1 1,0 -25z"
+        android:fillColor="#183F30"
+        android:strokeWidth="1.4"
+        android:strokeColor="#D6B85D" />
+    <!-- Info dot & pillar -->
+    <path
+        android:pathData="M16,9.2a1.4,1.4 0,1 1,0 2.8a1.4,1.4 0,1 1,0 -2.8z"
+        android:fillColor="#F3DD8C" />
+    <path
+        android:pathData="M14.7,14.5h2.6v8h-2.6z"
+        android:fillColor="#D6B85D" />
+</vector>

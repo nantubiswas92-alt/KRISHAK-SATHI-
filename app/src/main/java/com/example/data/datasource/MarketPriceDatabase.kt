@@ -2,16 +2,10 @@ package com.example.data.datasource
 
 import com.example.data.model.MarketPriceItem
 
+/**
+ * Deprecated hardcoded sample mandi rows have been removed.
+ * Live market rates are sourced strictly from official Agmarknet / Firestore feeds via MandiPriceRepository.
+ */
 object MarketPriceDatabase {
-    val prices: List<MarketPriceItem> = listOf(
-        MarketPriceItem("টমেটো (Tomato)", "टमाटर", "Tomato", "শিলিগুড়ি রেগুলেটেড মার্কেট", "দার্জিলিং / জলপাইগুড়ি", 2200.0, 2800.0, 2500.0, "₹ / কুইন্টাল (২৫/কেজি)", "UP", "Agmarknet WB", "আজ সকাল ৯:০০"),
-        MarketPriceItem("বাঁধাকপি (Cabbage)", "पत्तागोभी", "Cabbage", "কোচবিহার মান্ডি", "কোচবিহার", 1200.0, 1600.0, 1400.0, "₹ / কুইন্টাল (১৪/কেজি)", "STABLE", "Agmarknet WB", "আজ সকাল ৯:০০"),
-        MarketPriceItem("ফুলকপি (Cauliflower)", "फूलगोभी", "Cauliflower", "বারাসাত বাজার", "উত্তর ২৪ পরগনা", 2400.0, 3200.0, 2800.0, "₹ / কুইন্টাল (২৮/কেজি)", "UP", "রাজ্য কৃষি বিপণন", "আজ সকাল ৮:৪৫"),
-        MarketPriceItem("আলু (জ্যোতি) (Potato)", "आलू (ज्योति)", "Potato (Jyoti)", "তারকেশ্বর মান্ডি", "হুগলি", 1600.0, 1850.0, 1750.0, "₹ / কুইন্টাল (১৭.৫/কেজি)", "STABLE", "Agmarknet WB", "আজ সকাল ৯:১৫"),
-        MarketPriceItem("কাঁচা লঙ্কা (Green Chilli)", "हरी मिर्च", "Green Chilli", "মেচেদা পাইকারি বাজার", "পূর্ব মেদিনীপুর", 4500.0, 6000.0, 5200.0, "₹ / কুইন্টাল (৫২/কেজি)", "UP", "মেচেদা সমবায়", "আজ সকাল ৮:৩০"),
-        MarketPriceItem("বেগুন (Brinjal)", "बैंगन", "Brinjal", "কৃষ্ণনগর পাইকারি বাজার", "নদিয়া", 2000.0, 2600.0, 2300.0, "₹ / কুইন্টাল (২৩/কেজি)", "DOWN", "Agmarknet WB", "আজ সকাল ৯:১০"),
-        MarketPriceItem("চা কাঁচা পাতা (Tea Green Leaf)", "चाय कच्ची पत्ती", "Tea Green Leaf", "জলপাইগুড়ি বট লিফ ফ্যাক্টরি", "জলপাইগুড়ি", 18.0, 28.0, 23.5, "₹ / কেজি", "UP", "টি বোর্ড মিনিমাম বেঞ্চমার্ক দর", "আজ সকাল ৯:৩০"),
-        MarketPriceItem("পালং শাক (Spinach)", "पालक", "Spinach", "শিয়ালদহ কোল্ড মার্কেট", "কলকাতা", 1500.0, 2200.0, 1800.0, "₹ / কুইন্টাল (১৮/কেজি)", "STABLE", "কৃষি বিপণন", "আজ সকাল ৯:০০"),
-        MarketPriceItem("আম (হিমসাগর) (Mango)", "आम (हिमसागर)", "Mango (Himsagar)", "ইংলিশবাজার আড়ত", "মালদা", 4500.0, 6500.0, 5500.0, "₹ / কুইন্টাল (৫৫/কেজি)", "UP", "মালদা ম্যাঙ্গো মার্চেন্টস", "গতকাল বিকেল ৫:০০")
-    )
+    val prices: List<MarketPriceItem> = emptyList()
 }

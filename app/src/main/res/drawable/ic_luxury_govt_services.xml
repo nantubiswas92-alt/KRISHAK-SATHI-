@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Ashoka Pillar-inspired sculpted heritage column silhouette (unofficial) -->
+    <!-- Upper sculptural crown -->
+    <path android:pathData="M11.5,11.5c0,-3.2 2,-6 4.5,-6s4.5,2.8 4.5,6z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="11.5" android:startY="5.5" android:endX="20.5" android:endY="11.5" android:type="linear">
+                <item android:color="#F6E4A1" android:offset="0.0"/>
+                <item android:color="#D6B85D" android:offset="0.55"/>
+                <item android:color="#977626" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Abacus drum with wheel motif -->
+    <path android:pathData="M9.5,12h13v3.2H9.5z" android:fillColor="#183F30" android:strokeWidth="1.2" android:strokeColor="#D6B85D"/>
+    <path android:pathData="M16,12.4a1.2,1.2 0,1 1,0 2.4a1.2,1.2 0,1 1,0 -2.4z" android:fillColor="#F0D887"/>
+    <!-- Fluted bell lotus capital -->
+    <path android:pathData="M10.5,15.5h11l-1.5,6.5h-8z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="10.5" android:startY="15.5" android:endX="21.5" android:endY="22" android:type="linear">
+                <item android:color="#E8CD76" android:offset="0.0"/>
+                <item android:color="#A78332" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Pedestal -->
+    <path android:pathData="M7.5,23h17v4H7.5z" android:fillColor="#143729" android:strokeWidth="1.2" android:strokeColor="#D6B85D"/>
+</vector>

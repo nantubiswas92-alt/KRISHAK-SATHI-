@@ -202,6 +202,22 @@ enum class AppUserRole(
         isPartnerRole = true,
         isSelectableInPartnerRegistration = true
     ),
+    DELIVERY_PARTNER(
+        code = "DELIVERY_PARTNER",
+        bnLabel = "ডেলিভারি পার্টনার",
+        hiLabel = "डिलीवरी पार्टनर",
+        enLabel = "Delivery Partner",
+        isPartnerRole = true,
+        isSelectableInPartnerRegistration = true
+    ),
+    AGRICULTURAL_EXPERT(
+        code = "AGRICULTURAL_EXPERT",
+        bnLabel = "কৃষি বিশেষজ্ঞ",
+        hiLabel = "कृषि विशेषज्ञ",
+        enLabel = "Agricultural Expert",
+        isPartnerRole = true,
+        isSelectableInPartnerRegistration = true
+    ),
     ADMINISTRATOR(
         code = "ADMINISTRATOR",
         bnLabel = "সিস্টেম অ্যাডমিনিস্ট্রেটর",
@@ -229,6 +245,8 @@ enum class AppUserRole(
                 "MACHINERY_RENTAL_OWNER" -> MACHINERY_RENTAL_OWNER
                 "CROP_BUYER" -> CROP_BUYER
                 "FARM_SERVICE_PROVIDER" -> FARM_SERVICE_PROVIDER
+                "DELIVERY_PARTNER", "DELIVERY" -> DELIVERY_PARTNER
+                "AGRICULTURAL_EXPERT", "AGRI_EXPERT" -> AGRICULTURAL_EXPERT
                 else -> FARMER_CUSTOMER
             }
         }
@@ -287,7 +305,8 @@ enum class PartnerRegistrationStatus(
     PENDING("PENDING", "জমা হয়েছে (অপেক্ষমাণ)", "लंबित (समीक्षा शेष)", "Pending", 0xFFF57F17),
     UNDER_REVIEW("UNDER_REVIEW", "পর্যালোচনাধীন", "समीक्षाधीन", "Under Review", 0xFF0288D1),
     APPROVED("APPROVED", "অনুমোদিত পার্টনার", "स्वीकृत पार्टनर", "Approved", 0xFF2E7D32),
-    REJECTED("REJECTED", "বাতিলকৃত (সংশোধন প্রয়োজন)", "अस्वीकृत (सुधार आवश्यक)", "Rejected", 0xFFC62828);
+    REJECTED("REJECTED", "বাতিলকৃত (সংশোধন প্রয়োজন)", "अस्वीकृत (सुधार आवश्यक)", "Rejected", 0xFFC62828),
+    SUSPENDED("SUSPENDED", "স্থগিতকৃত", "निलंबित", "Suspended", 0xFFB71C1C);
 
     fun getLabel(lang: AppLanguage): String = when (lang) {
         AppLanguage.BENGALI -> bnLabel
@@ -337,10 +356,14 @@ data class PartnerRegistration(
     val businessLocation: String = "",
     val district: String = "",
     val state: String = "West Bengal",
+    val cityOrTown: String = "",
     val pinCode: String = "",
     val serviceCategories: List<String> = emptyList(),
     val serviceArea: String = "",
     val serviceRadiusKm: Int = 30,
+    val expertiseSummary: String = "",
+    val qualifications: String = "",
+    val languagesCsv: String = "bn,en",
     val documentType: String = "Trade License",
     val licenseNumber: String = "",
     val gstNumber: String = "",
@@ -372,4 +395,62 @@ data class PartnerRegistration(
             .map { AppUserRole.fromCode(it) }
             .filter { it.isSelectableInPartnerRegistration }
             .distinct()
+}
+
+/**
+ * Sanitized public-facing partner directory profile.
+ * Contains ONLY storefront & service discovery fields; private registration records,
+ * GST numbers, trade licenses, and admin notes remain restricted in partner_registrations.
+ */
+@IgnoreExtraProperties
+data class PublicPartnerProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val businessName: String = "",
+    val roles: List<String> = emptyList(),
+    val district: String = "",
+    val state: String = "West Bengal",
+    val cityOrTown: String = "",
+    val pinCode: String = "",
+    val serviceArea: String = "",
+    val serviceRadiusKm: Int = 30,
+    val businessPhone: String = "",
+    val whatsappPhone: String = "",
+    val expertiseSummary: String = "",
+    val qualifications: String = "",
+    val languagesCsv: String = "bn,en",
+    val platformVerified: Boolean = false,
+    val active: Boolean = true,
+    val suspended: Boolean = false,
+    val ratingAverage: Double = 0.0,
+    val ratingCount: Int = 0,
+    val updatedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedPartnerRoles(): List<AppUserRole> =
+        roles.map { AppUserRole.fromCode(it) }
+            .filter { it.isPartnerRole }
+            .distinct()
+
+    fun isPubliclyAvailable(): Boolean = platformVerified && active && !suspended
+
+    fun isVerifiedPartnerBadgeVisible(): Boolean = platformVerified && !suspended
+
+    fun isNorthBengalPriority(): Boolean {
+        val hay = "$district $cityOrTown $serviceArea".lowercase()
+        return hay.contains("siliguri") ||
+            hay.contains("darjeeling") ||
+            hay.contains("jalpaiguri") ||
+            hay.contains("kalimpong") ||
+            hay.contains("alipurduar") ||
+            hay.contains("cooch behar") ||
+            hay.contains("coochbehar") ||
+            hay.contains("uttar dinajpur") ||
+            hay.contains("dakshin dinajpur") ||
+            hay.contains("malda") ||
+            pinCode.startsWith("734") ||
+            pinCode.startsWith("735") ||
+            pinCode.startsWith("736")
+    }
 }

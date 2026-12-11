@@ -68,7 +68,9 @@ fun AdminConfigScreen(
     onNavigateBannerAdmin: () -> Unit = {},
     onNavigateMachineryAdmin: () -> Unit = {},
     onNavigateTrustModeration: () -> Unit = {},
-    onNavigateVideoAdmin: () -> Unit = {}
+    onNavigateVideoAdmin: () -> Unit = {},
+    onNavigateEventsAdmin: () -> Unit = {},
+    onNavigateExpertAdmin: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentConfig = remember { AppConfigManager.getConfig(context) }
@@ -438,6 +440,94 @@ fun AdminConfigScreen(
                             modifier = Modifier.heightIn(min = 48.dp).testTag("admin_goto_video_learning_btn")
                         ) {
                             Text("Videos", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Agriculture Events, Gallery, Posters & Downloads Admin Studio Card
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.widthIn(min = 180.dp, max = 480.dp)) {
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "📅 কৃষি অনুষ্ঠান, গ্যালারি ও ডাউনলোড অ্যাডমিন"
+                                    AppLanguage.HINDI -> "📅 कृषि कार्यक्रम, गैलरी व डाउनलोड एडमिन"
+                                    AppLanguage.ENGLISH -> "📅 Agriculture Events & Media Admin Studio"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "নতুন অনুষ্ঠান প্রকাশ, নিশ্চিত তারিখ নির্ধারণ, গ্যালারি ছবি ও MP4 আপলোড এবং অনুমোদন"
+                                    AppLanguage.HINDI -> "नए कार्यक्रम प्रकाशन, तिथि पुष्टि, गैलरी फोटो व MP4 अपलोड व मॉडरेशन"
+                                    AppLanguage.ENGLISH -> "Publish events, verify dates, upload approved gallery photos/MP4 videos & manage permissions"
+                                },
+                                fontSize = 12.sp,
+                                color = AgriTextSecondary
+                            )
+                        }
+                        Button(
+                            onClick = onNavigateEventsAdmin,
+                            colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("admin_goto_events_btn")
+                        ) {
+                            Text("Events", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Agricultural Experts Directory & Advisory Admin Management Card
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.widthIn(min = 180.dp, max = 480.dp)) {
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "👨‍🔬 কৃষি বিশেষজ্ঞ ব্যবস্থাপনা ও যাচাই (Admin)"
+                                    AppLanguage.HINDI -> "👨‍🔬 कृषि विशेषज्ञ प्रबंधन व सत्यापन (Admin)"
+                                    AppLanguage.ENGLISH -> "👨‍🔬 Agricultural Experts Management (Admin)"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "পাবলিক ডিরেক্টরি তথ্য যোগ/সম্পাদনা, বিশেষজ্ঞ যাচাইকরণ এবং কৃষকদের পরামর্শ অনুরোধ পরিচালনা"
+                                    AppLanguage.HINDI -> "सार्वजनिक निर्देशिका रिकॉर्ड जोड़ें/संपादित करें, विशेषज्ञ सत्यापित करें व परामर्श अनुरोध प्रबंधित करें"
+                                    AppLanguage.ENGLISH -> "Add/edit expert directory profiles, verify specialist tiers, manage farmer queries & view audit logs"
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        Button(
+                            onClick = onNavigateExpertAdmin,
+                            colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("admin_goto_experts_btn")
+                        ) {
+                            Text("Experts", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

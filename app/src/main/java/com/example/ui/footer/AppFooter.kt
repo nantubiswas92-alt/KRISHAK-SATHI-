@@ -76,6 +76,7 @@ fun AppFooter(
     onNavigateExperts: () -> Unit = {},
     onNavigateFaq: () -> Unit = {},
     onNavigateLeadingFarmers: () -> Unit = {},
+    onNavigateAgriEvents: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -238,9 +239,19 @@ fun AppFooter(
                     FooterLinkChip(L10n.t("footer_link_terms", currentLanguage), onClick = { onNavigateLegal(LegalTab.TERMS) })
                     FooterLinkChip(L10n.t("footer_link_disclaimer", currentLanguage), onClick = { onNavigateLegal(LegalTab.AGRI_DISCLAIMER) })
                     FooterLinkChip(L10n.t("footer_link_ai_disclaimer", currentLanguage), onClick = { onNavigateLegal(LegalTab.AI_DISCLAIMER) })
-                    FooterLinkChip(L10n.t("footer_link_help", currentLanguage), onClick = onNavigateContact)
                     FooterLinkChip(L10n.t("footer_link_govt_info", currentLanguage), onClick = onNavigateGovtInfo)
                     FooterLinkChip(L10n.t("footer_link_experts", currentLanguage), onClick = onNavigateExperts)
+                    if (onNavigateAgriEvents != null) {
+                        FooterLinkChip(
+                            title = when (currentLanguage) {
+                                AppLanguage.BENGALI -> "কৃষি অনুষ্ঠান ও দিবস"
+                                AppLanguage.HINDI -> "कृषि कार्यक्रम व दिवस"
+                                AppLanguage.ENGLISH -> "Agri Events"
+                            },
+                            onClick = onNavigateAgriEvents,
+                            modifier = Modifier.testTag("footer_link_agri_events")
+                        )
+                    }
                     FooterLinkChip(L10n.t("footer_link_leading_farmers", currentLanguage), onClick = onNavigateLeadingFarmers)
                     FooterLinkChip(L10n.t("footer_link_faq", currentLanguage), onClick = onNavigateFaq)
                 }
@@ -375,13 +386,14 @@ private fun SocialMediaIconButton(
 @Composable
 private fun FooterLinkChip(
     title: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = RoyalGreenCardBg,
         border = BorderStroke(1.dp, RoyalBorder),
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 48.dp)
             .clickable { onClick() }
     ) {

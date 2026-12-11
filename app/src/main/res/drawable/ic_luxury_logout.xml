@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Minimal door frame -->
+    <path
+        android:pathData="M17,6H9a2,2 0,0 0,-2 2v16a2,2 0,0 0,2 2h8"
+        android:strokeWidth="2.0"
+        android:strokeColor="#E8CD76"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Exit arrow -->
+    <path
+        android:pathData="M13,16h12"
+        android:strokeWidth="2.2"
+        android:strokeColor="#FCA5A5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M21,11.5L25.5,16L21,20.5"
+        android:strokeWidth="2.2"
+        android:strokeColor="#FCA5A5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -1,6 +1,15 @@
 package com.example.ui.nursery
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -351,24 +360,78 @@ fun NurseryRegistrationScreen(
                             pinCode = pinCode, onPinCodeChange = { pinCode = it },
                             currentLanguage = currentLanguage
                         )
-                        3 -> StepCLocation(
-                            latitude = latitude, onLatitudeChange = { latitude = it },
-                            longitude = longitude, onLongitudeChange = { longitude = it },
-                            isDetecting = isDetectingGps,
-                            onDetectGps = {
+                        3 -> {
+                            @SuppressLint("MissingPermission")
+                            fun fetchRealGpsLocation() {
                                 isDetectingGps = true
-                                latitude = "26.7271"
-                                longitude = "88.4239"
-                                isDetectingGps = false
-                                val gpsMsg = when (currentLanguage) {
-                                    AppLanguage.BENGALI -> "বর্তমান জিপিএস লোকেশন শনাক্ত হয়েছে!"
-                                    AppLanguage.HINDI -> "वर्तमान जीपीएस लोकेशन पहचानी गई!"
-                                    AppLanguage.ENGLISH -> "Current GPS location detected!"
+                                val fused = LocationServices.getFusedLocationProviderClient(context)
+                                val cts = CancellationTokenSource()
+                                fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
+                                    .addOnSuccessListener { loc ->
+                                        isDetectingGps = false
+                                        if (loc != null) {
+                                            latitude = String.format(java.util.Locale.US, "%.6f", loc.latitude)
+                                            longitude = String.format(java.util.Locale.US, "%.6f", loc.longitude)
+                                            val gpsMsg = when (currentLanguage) {
+                                                AppLanguage.BENGALI -> "বর্তমান জিপিএস লোকেশন শনাক্ত হয়েছে!"
+                                                AppLanguage.HINDI -> "वर्तमान जीपीएस लोकेशन पहचानी गई!"
+                                                AppLanguage.ENGLISH -> "Current GPS location detected!"
+                                            }
+                                            Toast.makeText(context, gpsMsg, Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val unavailable = when (currentLanguage) {
+                                                AppLanguage.BENGALI -> "লোকেশন পাওয়া যায়নি — ডিভাইসের GPS চালু করে আবার চেষ্টা করুন বা ম্যানুয়ালি লিখুন"
+                                                AppLanguage.HINDI -> "लोकेशन उपलब्ध नहीं — डिवाइस GPS चालू करें या मैन्युअल रूप से दर्ज करें"
+                                                AppLanguage.ENGLISH -> "Location unavailable — turn on device GPS or enter coordinates manually"
+                                            }
+                                            Toast.makeText(context, unavailable, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                    .addOnFailureListener {
+                                        isDetectingGps = false
+                                        val err = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "জিপিএস লোকেশন সংগ্রহ করা যায়নি"
+                                            AppLanguage.HINDI -> "जीपीएस लोकेशन प्राप्त नहीं हो सकी"
+                                            AppLanguage.ENGLISH -> "Could not read GPS coordinates"
+                                        }
+                                        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+
+                            val permLauncher = rememberLauncherForActivityResult(
+                                ActivityResultContracts.RequestMultiplePermissions()
+                            ) { grants ->
+                                val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                                    grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                                if (granted) {
+                                    fetchRealGpsLocation()
+                                } else {
+                                    isDetectingGps = false
+                                    val deniedMsg = when (currentLanguage) {
+                                        AppLanguage.BENGALI -> "লোকেশন অনুমতি না থাকায় স্বয়ংক্রিয় GPS ব্যবহার করা যাচ্ছে না"
+                                        AppLanguage.HINDI -> "लोकेशन अनुमति के बिना स्वचालित GPS उपलब्ध नहीं है"
+                                        AppLanguage.ENGLISH -> "Location permission denied — GPS unavailable"
+                                    }
+                                    Toast.makeText(context, deniedMsg, Toast.LENGTH_LONG).show()
                                 }
-                                Toast.makeText(context, gpsMsg, Toast.LENGTH_SHORT).show()
-                            },
-                            currentLanguage = currentLanguage
-                        )
+                            }
+
+                            StepCLocation(
+                                latitude = latitude, onLatitudeChange = { latitude = it },
+                                longitude = longitude, onLongitudeChange = { longitude = it },
+                                isDetecting = isDetectingGps,
+                                onDetectGps = {
+                                    val fineGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                    val coarseGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                    if (fineGranted || coarseGranted) {
+                                        fetchRealGpsLocation()
+                                    } else {
+                                        permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                                    }
+                                },
+                                currentLanguage = currentLanguage
+                            )
+                        }
                         4 -> StepDContact(
                             phone = businessPhone, onPhoneChange = { businessPhone = it },
                             whatsapp = whatsappNumber, onWhatsappChange = { whatsappNumber = it },

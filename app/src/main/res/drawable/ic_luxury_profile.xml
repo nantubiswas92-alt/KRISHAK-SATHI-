@@ -1,0 +1,41 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Emerald depth halo -->
+    <path android:pathData="M16,2a14,14 0,1 1,0 28a14,14 0,1 1,0 -28z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="4" android:startY="4" android:endX="28" android:endY="28" android:type="linear">
+                <item android:color="#1E523D" android:offset="0.0"/>
+                <item android:color="#102D23" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Gold rim ring -->
+    <path
+        android:pathData="M16,2.8a13.2,13.2 0,1 1,0 26.4a13.2,13.2 0,1 1,0 -26.4z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#D6B85D"/>
+    <!-- Person head -->
+    <path android:pathData="M16,8a4.2,4.2 0,1 1,0 8.4a4.2,4.2 0,1 1,0 -8.4z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="12" android:startY="8" android:endX="20" android:endY="16.4" android:type="linear">
+                <item android:color="#F3DD8C" android:offset="0.0"/>
+                <item android:color="#D6B85D" android:offset="0.6"/>
+                <item android:color="#9B7C2D" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Shoulders -->
+    <path android:pathData="M8.8,24.6c0,-3.6 3.2,-6.1 7.2,-6.1s7.2,2.5 7.2,6.1v0.6H8.8z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="9" android:startY="18" android:endX="23" android:endY="25.2" android:type="linear">
+                <item android:color="#F3DD8C" android:offset="0.0"/>
+                <item android:color="#D6B85D" android:offset="0.55"/>
+                <item android:color="#8C6E25" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

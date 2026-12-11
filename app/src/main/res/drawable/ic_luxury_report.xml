@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Triangle warning plaque -->
+    <path
+        android:pathData="M16,4.5L4.5,25.5h23L16,4.5z"
+        android:fillColor="#183F30"
+        android:strokeWidth="1.5"
+        android:strokeColor="#D6B85D"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M16,11.5v7"
+        android:strokeWidth="2.3"
+        android:strokeColor="#F59E0B"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M16,21.5a1.2,1.2 0,1 1,0 2.4a1.2,1.2 0,1 1,0 -2.4z"
+        android:fillColor="#F59E0B" />
+</vector>

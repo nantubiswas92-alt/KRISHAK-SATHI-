@@ -226,6 +226,38 @@ fun AdminNurseryManagementScreen(
                             )
                         }
                     )
+                    Tab(
+                        selected = adminSectionTab == 5,
+                        onClick = { adminSectionTab = 5 },
+                        modifier = Modifier.testTag("admin_tab_delivery_partners"),
+                        text = {
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "ডেলিভারি পার্টনার"
+                                    AppLanguage.HINDI -> "डिलीवरी पार्टनर"
+                                    AppLanguage.ENGLISH -> "Delivery Partners"
+                                },
+                                fontWeight = if (adminSectionTab == 5) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = adminSectionTab == 6,
+                        onClick = { adminSectionTab = 6 },
+                        modifier = Modifier.testTag("admin_tab_nursery_orders"),
+                        text = {
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "অর্ডার ও অভিযোগ"
+                                    AppLanguage.HINDI -> "ऑर्डर व विवाद"
+                                    AppLanguage.ENGLISH -> "Orders & Disputes"
+                                },
+                                fontWeight = if (adminSectionTab == 6) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp
+                            )
+                        }
+                    )
                 }
             }
         }
@@ -257,6 +289,19 @@ fun AdminNurseryManagementScreen(
                 AdminPartnerApprovalsPanel(
                     currentLanguage = currentLanguage,
                     adminEmail = adminEmail
+                )
+            }
+        } else if (adminSectionTab == 5) {
+            Box(modifier = Modifier.fillMaxSize().widthIn(max = 760.dp)) {
+                AdminDeliveryPartnersPanel(
+                    currentLanguage = currentLanguage,
+                    adminEmail = adminEmail
+                )
+            }
+        } else if (adminSectionTab == 6) {
+            Box(modifier = Modifier.fillMaxSize().widthIn(max = 760.dp)) {
+                AdminNurseryOrdersPanel(
+                    currentLanguage = currentLanguage
                 )
             }
         } else LazyColumn(

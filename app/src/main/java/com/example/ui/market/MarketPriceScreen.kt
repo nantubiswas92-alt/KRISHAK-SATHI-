@@ -162,10 +162,18 @@ fun MarketPriceScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = when (currentLanguage) {
-                                    AppLanguage.BENGALI -> "এই অনুসন্ধানের জন্য কোনো বাজার দর পাওয়া যায়নি।"
-                                    AppLanguage.HINDI -> "इस खोज के लिए कोई मंडी भाव नहीं मिला।"
-                                    AppLanguage.ENGLISH -> "No market prices match your search query."
+                                text = if (allPrices.isEmpty()) {
+                                    when (currentLanguage) {
+                                        AppLanguage.BENGALI -> "এখনো কোনো যাচাইকৃত মান্ডি দর লোড হয়নি। সাম্প্রতিক মান্ডি দর দেখতে বাজার ট্যাবের স্মার্ট মার্কেট প্রাইস ওয়াচ ব্যবহার করুন।"
+                                        AppLanguage.HINDI -> "अभी कोई सत्यापित मंडी भाव लोड नहीं हुआ है। ताजा भाव देखने के लिए बाज़ार टैब में स्मार्ट मंडी प्राइस वॉच खोलें।"
+                                        AppLanguage.ENGLISH -> "No verified mandi bulletins loaded yet. Open Smart Market Price Watch in Marketplace to sync real published rates."
+                                    }
+                                } else {
+                                    when (currentLanguage) {
+                                        AppLanguage.BENGALI -> "এই অনুসন্ধানের জন্য কোনো বাজার দর পাওয়া যায়নি।"
+                                        AppLanguage.HINDI -> "इस खोज के लिए कोई मंडी भाव नहीं मिला।"
+                                        AppLanguage.ENGLISH -> "No market prices match your search query."
+                                    }
                                 },
                                 modifier = Modifier.padding(16.dp),
                                 color = AgriTextSecondary

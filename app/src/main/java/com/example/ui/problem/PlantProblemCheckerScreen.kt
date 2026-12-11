@@ -83,9 +83,11 @@ import com.example.data.datasource.CropMasterDatabase
 import com.example.data.datasource.VerifiedTreatmentDatabase
 import com.example.data.local.LeafCheckHistoryStore
 import com.example.data.local.LeafCheckRecord
+import com.example.data.local.entity.ExpertCategories
 import com.example.data.local.entity.ExpertEntity
 import com.example.data.local.session.UserSessionManager
 import com.example.data.model.AiAssistantMode
+import com.example.data.model.AiExpertReferralDraft
 import com.example.data.model.AiGenerationResult
 import com.example.data.model.AppLanguage
 import com.example.data.model.VerifiedTreatment
@@ -95,6 +97,7 @@ import com.example.ui.ai.AiCitationsSection
 import com.example.ui.ai.AiErrorRecoveryCard
 import com.example.ui.ai.AiMessageUtilityBar
 import com.example.ui.ai.AiProviderBadge
+import com.example.ui.ai.ExpertReferralConsentDialog
 import com.example.ui.ai.MatchedExpertsSuggestionCard
 import com.example.ui.ai.copyTextToClipboard
 import com.example.ui.ai.openCitationUrl
@@ -120,8 +123,10 @@ fun PlantProblemCheckerScreen(
     initialCropId: String? = null,
     aiService: KrishakAiService? = null,
     onOpenExperts: () -> Unit = {},
+    onReferToExperts: ((AiExpertReferralDraft) -> Unit)? = null,
     initialBitmap: Bitmap? = null
 ) {
+    var showExpertConsentDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val resolvedService = remember(context, aiService) { aiService ?: KrishakAiService(context) }
     val adminRepo = remember(context) { AiAdminRepository(context) }
@@ -147,6 +152,7 @@ fun PlantProblemCheckerScreen(
             }
         )
     }
+    var symptomDescription by remember { mutableStateOf("") }
     var cropDropdownExpanded by remember { mutableStateOf(false) }
 
     var isAnalyzing by remember { mutableStateOf(false) }
@@ -182,6 +188,7 @@ fun PlantProblemCheckerScreen(
                         bitmap = bmp,
                         cropIdOrName = selectedCrop.cropId,
                         landAreaInfo = landAreaInput,
+                        symptomDescription = symptomDescription,
                         language = currentLanguage
                     )
                     val res = bundle.result
@@ -491,6 +498,37 @@ fun PlantProblemCheckerScreen(
                                 )
                             }
 
+                            OutlinedTextField(
+                                value = symptomDescription,
+                                onValueChange = { symptomDescription = it },
+                                maxLines = 3,
+                                label = {
+                                    Text(
+                                        text = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "লক্ষণের বিবরণ (ঐচ্ছিক)"
+                                            AppLanguage.HINDI -> "लक्षणों का विवरण (वैकल्पिक)"
+                                            AppLanguage.ENGLISH -> "Observed Symptoms (Optional)"
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                placeholder = {
+                                    Text(
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "যেমন: পাতায় হলুদ দাগ, কুঁকড়ে যাওয়া বা পোকা..."
+                                            AppLanguage.HINDI -> "जैसे: पत्तियों पर पीले धब्बे, मुड़ना या कीट..."
+                                            AppLanguage.ENGLISH -> "e.g. Yellow spots on lower leaves, wilting, whiteflies..."
+                                        }
+                                    )
+                                },
+                                textStyle = MaterialTheme.typography.bodyMedium,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("problem_symptom_input")
+                            )
+
                             // Primary Action Button Row (Open Camera / From Gallery)
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
@@ -794,7 +832,28 @@ fun PlantProblemCheckerScreen(
                                     MatchedExpertsSuggestionCard(
                                         experts = matchedExperts,
                                         currentLanguage = currentLanguage,
-                                        onOpenExperts = onOpenExperts
+                                        onOpenExperts = {
+                                            if (onReferToExperts != null) {
+                                                showExpertConsentDialog = true
+                                            } else {
+                                                onOpenExperts()
+                                            }
+                                        }
+                                    )
+                                }
+                                if (showExpertConsentDialog) {
+                                    ExpertReferralConsentDialog(
+                                        currentLanguage = currentLanguage,
+                                        cropName = selectedCrop.getName(currentLanguage),
+                                        summaryPreview = analysisResult.orEmpty().take(500),
+                                        hasPhotoAttachment = selectedBitmap != null,
+                                        suggestedCategory = matchedExperts.firstOrNull()?.category ?: ExpertCategories.PLANT_DISEASE,
+                                        sourceScreen = "PLANT_PROBLEM",
+                                        onDismiss = { showExpertConsentDialog = false },
+                                        onConfirmReferral = { draft ->
+                                            showExpertConsentDialog = false
+                                            onReferToExperts?.invoke(draft) ?: onOpenExperts()
+                                        }
                                     )
                                 }
 

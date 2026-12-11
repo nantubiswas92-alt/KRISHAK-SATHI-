@@ -82,8 +82,12 @@ fun ExpenseProfitScreen(
     val dao = db.expenseDao()
     val coroutineScope = rememberCoroutineScope()
 
+    val activeUserId = remember {
+        com.example.data.local.session.UserSessionManager.getSession(context)?.userId?.ifBlank { "local_farmer" } ?: "local_farmer"
+    }
     val expenses by dao.getAllExpenses().collectAsState(initial = emptyList())
     val totalExpense by dao.getTotalExpenses().collectAsState(initial = 0.0)
+    val recordedIncome by db.farmDiaryDao().observeTotalIncome(activeUserId).collectAsState(initial = 0.0)
 
     var showAddDialog by remember { mutableStateOf(false) }
     var amountInput by remember { mutableStateOf("") }
@@ -93,10 +97,9 @@ fun ExpenseProfitScreen(
     var isSaving by remember { mutableStateOf(false) }
     val isNarrow = isCompactNarrowScreen()
 
-    // Approximate production sales for profit calculator demonstration
-    val estimatedSalesRevenue = 35000.0
+    val actualIncome = recordedIncome ?: 0.0
     val totalExp = totalExpense ?: 0.0
-    val estimatedProfit = estimatedSalesRevenue - totalExp
+    val actualNetProfit = actualIncome - totalExp
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -200,15 +203,15 @@ fun ExpenseProfitScreen(
                                     Column {
                                         Text(
                                             text = when (currentLanguage) {
-                                                AppLanguage.BENGALI -> "আনুমানিক ফসল বিক্রি"
-                                                AppLanguage.HINDI -> "अनुमानित फसल बिक्री"
-                                                AppLanguage.ENGLISH -> "Estimated Crop Sales"
+                                                AppLanguage.BENGALI -> "নথিভুক্ত ফসল আয়"
+                                                AppLanguage.HINDI -> "दर्ज फसल आय"
+                                                AppLanguage.ENGLISH -> "Recorded Crop Income"
                                             },
                                             color = Color.White,
                                             fontSize = 13.sp
                                         )
                                         Text(
-                                            text = "₹${"%.0f".format(estimatedSalesRevenue)}",
+                                            text = "₹${"%.0f".format(actualIncome)}",
                                             color = com.example.ui.theme.RoyalSoftGold,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 22.sp
@@ -241,15 +244,15 @@ fun ExpenseProfitScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = when (currentLanguage) {
-                                                AppLanguage.BENGALI -> "আনুমানিক ফসল বিক্রি"
-                                                AppLanguage.HINDI -> "अनुमानित फसल बिक्री"
-                                                AppLanguage.ENGLISH -> "Estimated Crop Sales"
+                                                AppLanguage.BENGALI -> "নথিভুক্ত ফসল আয়"
+                                                AppLanguage.HINDI -> "दर्ज फसल आय"
+                                                AppLanguage.ENGLISH -> "Recorded Crop Income"
                                             },
                                             color = Color.White,
                                             fontSize = 13.sp
                                         )
                                         Text(
-                                            text = "₹${"%.0f".format(estimatedSalesRevenue)}",
+                                            text = "₹${"%.0f".format(actualIncome)}",
                                             color = com.example.ui.theme.RoyalSoftGold,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 22.sp
@@ -262,7 +265,7 @@ fun ExpenseProfitScreen(
 
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (estimatedProfit >= 0) com.example.ui.theme.RoyalGreenSecondaryBg else com.example.ui.theme.RoyalAlertBg,
+                                color = if (actualNetProfit >= 0) com.example.ui.theme.RoyalGreenSecondaryBg else com.example.ui.theme.RoyalAlertBg,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -271,17 +274,17 @@ fun ExpenseProfitScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (estimatedProfit >= 0) {
+                                        text = if (actualNetProfit >= 0) {
                                             when (currentLanguage) {
-                                                AppLanguage.BENGALI -> "প্রত্যাশিত লাভ (Estimated Profit):"
-                                                AppLanguage.HINDI -> "अनुमानित लाभ (Estimated Profit):"
-                                                AppLanguage.ENGLISH -> "Estimated Profit:"
+                                                AppLanguage.BENGALI -> "প্রকৃত নিট লাভ (Net Profit):"
+                                                AppLanguage.HINDI -> "वास्तविक शुद्ध लाभ (Net Profit):"
+                                                AppLanguage.ENGLISH -> "Actual Net Profit:"
                                             }
                                         } else {
                                             when (currentLanguage) {
-                                                AppLanguage.BENGALI -> "লোকসান (Loss):"
-                                                AppLanguage.HINDI -> "हानि (Loss):"
-                                                AppLanguage.ENGLISH -> "Loss:"
+                                                AppLanguage.BENGALI -> "নিট ব্যয় / ক্ষতি (Net Deficit):"
+                                                AppLanguage.HINDI -> "शुद्ध घाटा / लागत (Net Deficit):"
+                                                AppLanguage.ENGLISH -> "Net Deficit:"
                                             }
                                         },
                                         fontWeight = FontWeight.Bold,
@@ -290,12 +293,24 @@ fun ExpenseProfitScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "₹${"%.0f".format(estimatedProfit)}",
+                                        text = "₹${"%.0f".format(actualNetProfit)}",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 20.sp,
                                         color = Color.White
                                     )
                                 }
+                            }
+                            if (actualIncome == 0.0) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = when (currentLanguage) {
+                                        AppLanguage.BENGALI -> "কোনো আয় এখনো নথিভুক্ত হয়নি। আমার খামারে ফসল বিক্রি যোগ করলে আসল লাভ হিসাব হবে।"
+                                        AppLanguage.HINDI -> "अभी कोई आय दर्ज नहीं है। वास्तविक लाभ जानने के लिए फ़सल बिक्री आय जोड़ें।"
+                                        AppLanguage.ENGLISH -> "No harvest sale income recorded yet. Record actual sales in My Farm to calculate real profit."
+                                    },
+                                    color = com.example.ui.theme.RoyalTextSecondary,
+                                    fontSize = 11.sp
+                                )
                             }
                         }
                     }

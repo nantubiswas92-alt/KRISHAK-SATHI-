@@ -6,6 +6,7 @@ import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import com.example.data.model.AppLanguage
 
 // Default Royal Green Premium Scheme (#062D20, #0B3B2B, #104A35, #087A50, #32A66A, #D6B45C)
 val RoyalGreenColorScheme = darkColorScheme(
@@ -92,13 +93,15 @@ fun royalOutlinedTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.
 @Composable
 fun KrishakSathiTheme(
     darkTheme: Boolean = false,
+    language: AppLanguage = AppLanguage.ENGLISH,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) RoyalMidnightColorScheme else RoyalGreenColorScheme
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography,
+        typography = typographyForLanguage(language),
+        shapes = LivingEarthShapes,
         content = content
     )
 }

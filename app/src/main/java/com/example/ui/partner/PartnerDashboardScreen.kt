@@ -27,8 +27,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Agriculture
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Handyman
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -87,7 +90,10 @@ fun PartnerDashboardScreen(
     onOpenNurserySellerWorkspace: () -> Unit,
     onOpenMachinerySellerWorkspace: () -> Unit,
     onOpenCropBuyerWorkspace: () -> Unit,
-    onOpenFarmServicesWorkspace: () -> Unit
+    onOpenFarmServicesWorkspace: () -> Unit,
+    onOpenDeliveryPartnerMode: () -> Unit = {},
+    onOpenExpertDesk: () -> Unit = {},
+    onOpenConnectHub: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -191,6 +197,7 @@ fun PartnerDashboardScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -251,6 +258,26 @@ fun PartnerDashboardScreen(
                                         AppLanguage.ENGLISH -> "Open Partner Registration"
                                     },
                                     fontWeight = FontWeight.Bold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onOpenDeliveryPartnerMode,
+                                border = BorderStroke(1.dp, RoyalGold),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("partner_dashboard_delivery_mode_btn")
+                            ) {
+                                Icon(Icons.Default.LocalShipping, contentDescription = null, tint = RoyalSoftGold)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = when (currentLanguage) {
+                                        AppLanguage.BENGALI -> "ডেলিভারি পার্টনার হিসেবে আবেদন করুন"
+                                        AppLanguage.HINDI -> "डिलीवरी पार्टनर के रूप में आवेदन करें"
+                                        AppLanguage.ENGLISH -> "Apply as Delivery Partner"
+                                    },
+                                    color = RoyalSoftGold,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -464,6 +491,65 @@ fun PartnerDashboardScreen(
                             onClick = onOpenFarmServicesWorkspace
                         )
                     }
+
+                    if (AppUserRole.DELIVERY_PARTNER in sessionApprovedRoles) {
+                        PartnerWorkspaceCard(
+                            icon = Icons.Default.LocalShipping,
+                            title = com.example.util.L10n.t("nursery_delivery_partner_title", currentLanguage),
+                            subtitle = when (currentLanguage) {
+                                AppLanguage.BENGALI -> "অনুমোদিত নার্সারি ডেলিভারি জব গ্রহণ, লাইভ GPS ও OTP ডেলিভারি"
+                                AppLanguage.HINDI -> "स्वीकृत नर्सरी डिलीवरी जॉब, लाइव GPS और OTP डिलीवरी प्रबंधन"
+                                AppLanguage.ENGLISH -> "Manage nursery delivery assignments, duty status & OTP handover"
+                            },
+                            actionLabel = com.example.util.L10n.t("nursery_tab_delivery_mode", currentLanguage),
+                            tag = "partner_workspace_delivery_btn",
+                            onClick = onOpenDeliveryPartnerMode
+                        )
+                    }
+
+                    if (AppUserRole.AGRICULTURAL_EXPERT in sessionApprovedRoles) {
+                        PartnerWorkspaceCard(
+                            icon = Icons.Default.School,
+                            title = when (currentLanguage) {
+                                AppLanguage.BENGALI -> "কৃষি বিশেষজ্ঞ পরামর্শ ডেস্ক"
+                                AppLanguage.HINDI -> "कृषि विशेषज्ञ परामर्श डेस्क"
+                                AppLanguage.ENGLISH -> "Verified Expert Consultation Desk"
+                            },
+                            subtitle = when (currentLanguage) {
+                                AppLanguage.BENGALI -> "কৃষকদের ফসলের রোগ, সার ও মাটি সংক্রান্ত প্রশ্নের সরাসরি উত্তর দিন"
+                                AppLanguage.HINDI -> "किसानों के फसल रोग, खाद व मिट्टी से जुड़े प्रश्नों का सीधा उत्तर दें"
+                                AppLanguage.ENGLISH -> "Respond directly to farmer crop consultations and follow-up chats"
+                            },
+                            actionLabel = when (currentLanguage) {
+                                AppLanguage.BENGALI -> "পরামর্শ ডেস্ক খুলুন"
+                                AppLanguage.HINDI -> "परामर्श डेस्क खोलें"
+                                AppLanguage.ENGLISH -> "Open Expert Consultation Desk"
+                            },
+                            tag = "partner_workspace_expert_btn",
+                            onClick = onOpenExpertDesk
+                        )
+                    }
+
+                    PartnerWorkspaceCard(
+                        icon = Icons.Default.Chat,
+                        title = when (currentLanguage) {
+                            AppLanguage.BENGALI -> "যোগাযোগ ডিরেক্টরি ও মেসেজ"
+                            AppLanguage.HINDI -> "कनेक्ट डायरेक्टरी व संदेश"
+                            AppLanguage.ENGLISH -> "Connect Directory & Messages"
+                        },
+                        subtitle = when (currentLanguage) {
+                            AppLanguage.BENGALI -> "কৃষক, ক্রেতা ও অন্যান্য পার্টনারদের চ্যাট ও কোটেশন দেখুন"
+                            AppLanguage.HINDI -> "किसानों, खरीदारों व अन्य पार्टनरों से चैट और कोटेशन देखें"
+                            AppLanguage.ENGLISH -> "View farmer inquiries, quotations & real-time customer chats"
+                        },
+                        actionLabel = when (currentLanguage) {
+                            AppLanguage.BENGALI -> "কানেক্ট হাব খুলুন"
+                            AppLanguage.HINDI -> "कनेक्ट हब खोलें"
+                            AppLanguage.ENGLISH -> "Open Connect Hub"
+                        },
+                        tag = "partner_workspace_connect_btn",
+                        onClick = onOpenConnectHub
+                    )
 
                     // Update or manage partner registration details
                     OutlinedButton(

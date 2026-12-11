@@ -259,11 +259,14 @@ private fun PrivacyPolicyContent(currentLanguage: AppLanguage) {
                 ২. ডিভাইস ও নিরাপত্তা:
                 আমরা কৃষকদের ফোন নম্বর বা ফসলের তথ্য কোনো বাণিজ্যিক বিজ্ঞাপনদাতা বা তৃতীয় পক্ষের কাছে বিক্রি করি না। সমস্ত ডেটা সুরক্ষিত সেশনের মাধ্যমে সংরক্ষিত হয়।
 
-                ৩. ক্যামেরা ও ছবি অ্যাক্সেস:
-                পাতার রোগ নির্ণয় ও চ্যাট ফিচারের জন্য ছবি তোলার সুযোগ রাখা হয়েছে। কেবল কৃষক নিজে ছবি নির্বাচন করলেই তা বিশেষজ্ঞ বা ডায়াগনসিসের জন্য প্রক্রিয়াকরণ করা হয়।
+                ৩. ক্যামেরা, ফটো পিকার ও অডিও:
+                পাতার রোগ নির্ণয়, নার্সারি চারা তালিকা ও চ্যাট ফিচারের জন্য ছবি তোলা বা Android Photo Picker ব্যবহার করে ছবি নির্বাচন করা যায়। আমরা সমগ্র গ্যালারি ফাইল অ্যাক্সেস করি না। ভয়েস প্রশ্নের জন্য মাইক্রোফোন কেবল তখনই চালু হয় যখন আপনি ভয়েস বোতাম চাপেন।
 
-                ৪. অ্যাকাউন্টের অধিকার:
-                কৃষক যেকোনো সময় তার প্রোফাইল তথ্য মুছে ফেলতে বা সংশোধন করতে পারেন।
+                ৪. লোকেশন ও নোটিফিকেশন:
+                স্থানীয় আবহাওয়া পূর্বাভাস ও সক্রিয় অর্ডার ডেলিভারির জন্য কেবলমাত্র অ্যাপ চালু থাকা অবস্থায় (ফোরগ্রাউন্ড) লোকেশন ব্যবহৃত হয়; কোনো ব্যাকগ্রাউন্ড লোকেশন ট্র্যাকিং করা হয় না। অর্ডার, আবহাওয়া ও চ্যাট সতর্কতার জন্য নোটিফিকেশন অনুমতি ঐচ্ছিক।
+
+                ৫. অ্যাকাউন্টের অধিকার:
+                কৃষক যেকোনো সময় প্রোফাইল তথ্য রপ্তানি, সংশোধন বা মুছে ফেলতে পারেন।
             """.trimIndent()
             AppLanguage.HINDI -> """
                 1. डेटा संग्रहण व उपयोग:
@@ -272,11 +275,14 @@ private fun PrivacyPolicyContent(currentLanguage: AppLanguage) {
                 2. डिवाइस व सुरक्षा:
                 हम किसानों का फ़ोन नंबर या फसल का डेटा किसी भी विज्ञापनदाता या तीसरे पक्ष को नहीं बेचते हैं। सभी डेटा सुरक्षित सत्रों में संग्रहीत रहता है।
 
-                3. कैमरा व फ़ोटो एक्सेस:
-                पत्तियों के रोग की पहचान व चैट सुविधा के लिए फ़ोटो अपलोड करने का विकल्प दिया गया है। किसान द्वारा चुने जाने पर ही फ़ोटो का विश्लेषण किया जाता है।
+                3. कैमरा, फ़ोटो पिकर व माइक्रोफ़ोन:
+                पत्तियों के रोग जांच, नर्सरी पौध फ़ोटो व चैट के लिए कैमरा और सुरक्षित Android Photo Picker का उपयोग होता है; पूरी गैलरी का स्टोरेज एक्सेस नहीं लिया जाता। बोलकर सवाल पूछने पर ही माइक्रोफ़ोन उपयोग होता है।
 
-                4. खाते के अधिकार:
-                किसान किसी भी समय अपनी प्रोफ़ाइल जानकारी को संपादित या हटा सकते हैं।
+                4. लोकेशन व नोटिफिकेशन:
+                स्थानीय मौसम व सक्रिय डिलीवरी ट्रैकिंग के लिए केवल ऐप उपयोग के समय (फ़ोरग्राउंड) लोकेशन ली जाती है; कोई बैकग्राउंड लोकेशन नहीं ली जाती। मौसम व ऑर्डर अलर्ट के लिए नोटिफिकेशन वैकल्पिक है।
+
+                5. खाते के अधिकार:
+                किसान किसी भी समय अपनी प्रोफ़ाइल जानकारी एक्सपोर्ट, संपादित या हटा सकते हैं।
             """.trimIndent()
             AppLanguage.ENGLISH -> """
                 1. Information Collection & Use:
@@ -285,11 +291,14 @@ private fun PrivacyPolicyContent(currentLanguage: AppLanguage) {
                 2. Security & No Commercial Sharing:
                 We never sell or rent farmer phone numbers or farm records to third-party advertisers. All account sessions are stored securely.
 
-                3. Camera & Photo Access:
-                Crop photos are accessed strictly when you explicitly select or capture an image for plant diagnosis or expert consultation.
+                3. Camera, Photo Picker & Microphone:
+                Live camera capture and the zero-permission Android Photo Picker are used strictly when you attach a leaf, machinery, or nursery sapling photo—we never request broad gallery storage permissions. Microphone access is used only on-demand when you tap voice search or join an inquiry call.
 
-                4. Account Control:
-                You may update or delete your profile details at any time.
+                4. Foreground-Only Location & Notifications:
+                Location is used strictly in the foreground while checking local weather forecasts or sharing an active approved delivery route. Background location is never requested or collected. Notifications for weather alerts and orders are optional.
+
+                5. Account Control:
+                You may export, update, or delete your profile details at any time from Privacy & Security Settings.
             """.trimIndent()
         }
     )

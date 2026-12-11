@@ -273,6 +273,20 @@ fun ResourceLibraryScreen(
                 categoryBadgeHi = "सार्वजनिक हब",
                 categoryBadgeEn = "Public Hub",
                 targetHashRoute = "#discovery-hub"
+            ),
+            ResourceTopic(
+                id = "agri_events",
+                titleBn = "📅 কৃষি অনুষ্ঠান, ফটো গ্যালারি ও ডাউনলোড কেন্দ্র",
+                titleHi = "📅 कृषि कार्यक्रम, फोटो गैलरी व डाउनलोड केंद्र",
+                titleEn = "📅 Agriculture Events, Photo Gallery & Downloads",
+                descriptionBn = "শিলিগুড়ি-উত্তরবঙ্গ ও ভারতের কৃষি দিবস, ফসল উৎসব, ১১ শ্রেণীর গ্যালারি এবং QR পোস্টার ডাউনলোড।",
+                descriptionHi = "सिलीगुड़ी-उत्तर बंगाल व भारत के कृषि दिवस, फसल उत्सव, 11 श्रेणी की गैलरी व QR पोस्टर डाउनलोड।",
+                descriptionEn = "North Bengal & National agriculture days, festivals, 11-category gallery, calendar & printable QR posters.",
+                icon = Icons.Default.Agriculture,
+                categoryBadgeBn = "কৃষি অনুষ্ঠান",
+                categoryBadgeHi = "कृषि कार्यक्रम",
+                categoryBadgeEn = "Agri Events",
+                targetHashRoute = "#agri-events"
             )
         )
     }

@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Krishak Sathi Live Weather Radar</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';" />
+    <style>
+        html, body, #radarMap {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            background: #0B2118;
+            overflow: hidden;
+            font-family: sans-serif;
+        }
+        .leaflet-container {
+            background: #0B2118;
+        }
+        .leaflet-control-attribution {
+            background: rgba(16, 45, 35, 0.88) !important;
+            color: #D8E6DD !important;
+            font-size: 10px !important;
+            padding: 2px 6px !important;
+        }
+        .leaflet-control-attribution a {
+            color: #D6B85D !important;
+        }
+        .farm-pin-badge {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #D6B85D;
+            border: 3px solid #102D23;
+            box-shadow: 0 0 0 4px rgba(214, 184, 93, 0.38);
+        }
+    </style>
+</head>
+<body>
+<div id="radarMap"></div>
+<script>
+    (function loadLeafletAndBoot() {
+        var primary = document.createElement('script');
+        primary.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        primary.onload = initMap;
+        primary.onerror = function() {
+            var fallback = document.createElement('script');
+            fallback.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+            fallback.onload = initMap;
+            fallback.onerror = function() {
+                notifyError('Unable to load map library. Check your internet connection.');
+            };
+            document.head.appendChild(fallback);
+        };
+        document.head.appendChild(primary);
+    })();
+
+    var map = null;
+    var farmMarker = null;
+    var activeRadarLayer = null;
+    var previousRadarLayer = null;
+    var radarSwapTimer = null;
+    var radarTemplates = [];
+    var currentTemplatesKey = '';
+    var activeFrameIndex = 0;
+    var baseTileErrors = 0;
+    var radarTileErrors = 0;
+    var pendingState = {
+        lat: 20.5937,
+        lon: 78.9629,
+        label: 'Farm Location',
+        templates: [],
+        activeIndex: 0
+    };
+
+    function notifyError(msg) {
+        if (window.AndroidBridge && window.AndroidBridge.onMapError) {
+            window.AndroidBridge.onMapError(String(msg));
+        }
+    }
+
+    function notifyZoom() {
+        if (map && window.AndroidBridge && window.AndroidBridge.onZoomChanged) {
+            window.AndroidBridge.onZoomChanged(map.getZoom());
+        }
+    }
+
+    function notifyRadarReady() {
+        if (window.AndroidBridge && window.AndroidBridge.onRadarTilesLoaded) {
+            window.AndroidBridge.onRadarTilesLoaded();
+        }
+    }
+
+    function initMap() {
+        if (typeof L === 'undefined') {
+            notifyError('Map library failed to initialize.');
+            return;
+        }
+        map = L.map('radarMap', {
+            center: [pendingState.lat, pendingState.lon],
+            zoom: 6,
+            minZoom: 3,
+            maxZoom: 12,
+            zoomControl: false,
+            attributionControl: true,
+            fadeAnimation: false,
+            zoomAnimation: false,
+            markerZoomAnimation: false
+        });
+
+        var osmBase = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            minZoom: 3,
+            maxZoom: 12,
+            maxNativeZoom: 19,
+            keepBuffer: 1,
+            updateWhenIdle: true,
+            attribution: '&copy; OpenStreetMap contributors'
+        });
+        osmBase.on('tileerror', function() {
+            baseTileErrors++;
+            if (baseTileErrors >= 6) {
+                notifyError('Base map tiles could not load cleanly.');
+            }
+        });
+        osmBase.on('load', function() {
+            baseTileErrors = 0;
+        });
+        osmBase.addTo(map);
+
+        map.on('zoomend', notifyZoom);
+        notifyZoom();
+
+        updateFarmMarker(pendingState.lat, pendingState.lon, pendingState.label, true);
+        if (pendingState.templates && pendingState.templates.length > 0) {
+            applyRadarTemplates(pendingState.templates, pendingState.activeIndex);
+        }
+    }
+
+    function updateFarmMarker(lat, lon, label, recenter) {
+        pendingState.lat = lat;
+        pendingState.lon = lon;
+        pendingState.label = label;
+        if (!map) return;
+
+        var icon = L.divIcon({
+            className: '',
+            html: '<div class="farm-pin-badge"></div>',
+            iconSize: [24, 24],
+            iconAnchor: [12, 12]
+        });
+
+        var safeLabel = String(label || 'Farm').replace(/[<>]/g, '');
+        var popupHtml = '<strong>' + safeLabel + '</strong><br/>' +
+            lat.toFixed(4) + '&deg;N, ' + lon.toFixed(4) + '&deg;E';
+
+        if (!farmMarker) {
+            farmMarker = L.marker([lat, lon], { icon: icon }).addTo(map);
+        } else {
+            farmMarker.setLatLng([lat, lon]);
+        }
+        farmMarker.bindPopup(popupHtml);
+        if (recenter) {
+            map.setView([lat, lon], Math.max(map.getZoom(), 6), { animate: false });
+        }
+    }
+
+    function clearPreviousLayer() {
+        if (radarSwapTimer) {
+            clearTimeout(radarSwapTimer);
+            radarSwapTimer = null;
+        }
+        if (previousRadarLayer && map && map.hasLayer(previousRadarLayer)) {
+            map.removeLayer(previousRadarLayer);
+        }
+        previousRadarLayer = null;
+    }
+
+    function clearAllRadarLayers() {
+        clearPreviousLayer();
+        if (activeRadarLayer && map && map.hasLayer(activeRadarLayer)) {
+            map.removeLayer(activeRadarLayer);
+        }
+        activeRadarLayer = null;
+    }
+
+    function applyRadarTemplates(templates, activeIdx) {
+        pendingState.templates = templates || [];
+        pendingState.activeIndex = activeIdx || 0;
+        if (!map) return;
+
+        var key = pendingState.templates.join('|');
+        if (key !== currentTemplatesKey) {
+            clearAllRadarLayers();
+            radarTemplates = pendingState.templates.slice();
+            radarTileErrors = 0;
+            currentTemplatesKey = key;
+            activeFrameIndex = -1;
+        }
+        setActiveFrame(pendingState.activeIndex);
+    }
+
+    window.setFarmLocation = function(lat, lon, label) {
+        updateFarmMarker(lat, lon, label, true);
+    };
+
+    window.setRadarFrames = function(templatesJson, activeIdx) {
+        try {
+            var parsed = JSON.parse(templatesJson);
+            applyRadarTemplates(parsed, activeIdx);
+        } catch (e) {
+            notifyError('Invalid radar frame payload.');
+        }
+    };
+
+    window.setActiveFrame = function(index) {
+        pendingState.activeIndex = index;
+        if (!map || !radarTemplates || radarTemplates.length === 0) return;
+        if (index < 0 || index >= radarTemplates.length) return;
+        if (index === activeFrameIndex && activeRadarLayer) return;
+
+        activeFrameIndex = index;
+        var templateUrl = radarTemplates[index];
+
+        clearPreviousLayer();
+        if (activeRadarLayer) {
+            previousRadarLayer = activeRadarLayer;
+        }
+
+        var nextLayer = L.tileLayer(templateUrl, {
+            tileSize: 256,
+            minZoom: 2,
+            maxNativeZoom: 7,
+            maxZoom: 12,
+            keepBuffer: 1,
+            updateWhenIdle: true,
+            opacity: 0.74,
+            zIndex: 10,
+            attribution: 'Radar &copy; RainViewer'
+        });
+        nextLayer.on('load', function() {
+            radarTileErrors = 0;
+            if (activeRadarLayer === nextLayer) {
+                clearPreviousLayer();
+            }
+            notifyRadarReady();
+        });
+        nextLayer.on('tileerror', function() {
+            radarTileErrors++;
+            if (radarTileErrors >= 8) {
+                notifyError('Radar tiles temporarily unavailable or blocked.');
+            }
+        });
+        nextLayer.addTo(map);
+        activeRadarLayer = nextLayer;
+
+        radarSwapTimer = setTimeout(function() {
+            clearPreviousLayer();
+        }, 500);
+    };
+
+    window.zoomInMap = function() {
+        if (map) {
+            map.zoomIn();
+        }
+    };
+
+    window.zoomOutMap = function() {
+        if (map) {
+            map.zoomOut();
+        }
+    };
+
+    window.centerOnFarm = function() {
+        if (map) {
+            map.setView([pendingState.lat, pendingState.lon], 6, { animate: false });
+        }
+    };
+</script>
+</body>
+</html>

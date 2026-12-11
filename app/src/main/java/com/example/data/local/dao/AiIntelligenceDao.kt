@@ -6,7 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.example.data.local.entity.AiFeedbackEntity
 import com.example.data.local.entity.AiKnowledgeDocEntity
+import com.example.data.local.entity.AiResponseCacheEntity
 import com.example.data.local.entity.AiTelemetryLogEntity
+import com.example.data.local.entity.SoilHealthReportEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -36,7 +38,10 @@ interface AiIntelligenceDao {
     @Query("SELECT * FROM ai_telemetry_logs ORDER BY timestampMillis DESC LIMIT :limit")
     suspend fun getRecentTelemetrySync(limit: Int = 80): List<AiTelemetryLogEntity>
 
-    @Query("SELECT COUNT(*) FROM ai_telemetry_logs WHERE userId = :userId AND timestampMillis >= :sinceMillis AND success = 1")
+    @Query("SELECT * FROM ai_telemetry_logs WHERE timestampMillis >= :sinceMillis ORDER BY timestampMillis DESC")
+    suspend fun getTelemetrySinceSync(sinceMillis: Long): List<AiTelemetryLogEntity>
+
+    @Query("SELECT COUNT(*) FROM ai_telemetry_logs WHERE userId = :userId AND timestampMillis >= :sinceMillis AND success = 1 AND errorCode != 'CACHE_HIT'")
     suspend fun countUserTelemetrySince(userId: String, sinceMillis: Long): Int
 
     @Query("DELETE FROM ai_telemetry_logs")
@@ -50,4 +55,33 @@ interface AiIntelligenceDao {
 
     @Query("UPDATE ai_feedback SET reviewStatus = :status WHERE id = :id")
     suspend fun updateFeedbackStatus(id: String, status: String)
+
+    // Response cache (cost optimization for repeated non-personalized FAQ/agronomy queries)
+    @Query("SELECT * FROM ai_response_cache WHERE cacheKeyHash = :keyHash AND expiresAtMillis > :nowMillis LIMIT 1")
+    suspend fun getCachedResponse(keyHash: String, nowMillis: Long = System.currentTimeMillis()): AiResponseCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCachedResponse(entry: AiResponseCacheEntity)
+
+    @Query("UPDATE ai_response_cache SET hitCount = hitCount + 1 WHERE cacheKeyHash = :keyHash")
+    suspend fun incrementCacheHit(keyHash: String)
+
+    @Query("DELETE FROM ai_response_cache WHERE expiresAtMillis <= :nowMillis")
+    suspend fun pruneExpiredCache(nowMillis: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM ai_response_cache")
+    suspend fun clearResponseCache()
+
+    // Soil Health Reports
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSoilReport(report: SoilHealthReportEntity)
+
+    @Query("SELECT * FROM soil_health_reports WHERE userId = :userId ORDER BY createdAtMillis DESC")
+    fun observeSoilReports(userId: String): Flow<List<SoilHealthReportEntity>>
+
+    @Query("SELECT * FROM soil_health_reports WHERE userId = :userId ORDER BY createdAtMillis DESC")
+    suspend fun getSoilReportsOnce(userId: String): List<SoilHealthReportEntity>
+
+    @Query("DELETE FROM soil_health_reports WHERE id = :id AND userId = :userId")
+    suspend fun deleteSoilReport(id: String, userId: String)
 }

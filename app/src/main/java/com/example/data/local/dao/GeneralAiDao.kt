@@ -63,6 +63,12 @@ interface GeneralAiDao {
     @Query("UPDATE general_ai_messages SET feedbackVote = :vote, feedbackNote = :note WHERE id = :messageId AND userId = :userId")
     suspend fun updateMessageFeedback(messageId: String, userId: String, vote: Int, note: String = "")
 
+    @Query("UPDATE general_ai_messages SET isBookmarked = :bookmarked WHERE id = :messageId AND userId = :userId")
+    suspend fun setMessageBookmarked(messageId: String, userId: String, bookmarked: Boolean)
+
+    @Query("SELECT * FROM general_ai_messages WHERE userId = :userId AND isBookmarked = 1 ORDER BY timestamp DESC")
+    fun getBookmarkedMessages(userId: String): Flow<List<GeneralAiMessageEntity>>
+
     @Query("DELETE FROM general_ai_messages WHERE sessionId = :sessionId AND userId = :userId")
     suspend fun deleteMessagesForSession(sessionId: String, userId: String)
 

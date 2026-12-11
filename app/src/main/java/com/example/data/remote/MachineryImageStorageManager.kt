@@ -158,4 +158,95 @@ object MachineryImageStorageManager {
             Result.failure(e)
         }
     }
+
+    suspend fun uploadNurseryProductBitmap(
+        sellerUserId: String,
+        bitmap: Bitmap
+    ): Result<UploadedEquipmentPhoto> {
+        val currentUser = try {
+            Firebase.auth.currentUser
+        } catch (_: Exception) {
+            null
+        }
+        if (currentUser == null || currentUser.uid.isBlank()) {
+            return Result.failure(IllegalStateException("Google Sign-In required before uploading nursery photos to cloud storage"))
+        }
+
+        val compressed = try {
+            val baos = ByteArrayOutputStream()
+            val maxEdge = maxOf(bitmap.width, bitmap.height)
+            val scaled = if (maxEdge > MAX_EDGE_PX) {
+                val ratio = MAX_EDGE_PX.toFloat() / maxEdge.toFloat()
+                val targetW = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+                val targetH = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            } else {
+                bitmap
+            }
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            if (scaled !== bitmap) {
+                scaled.recycle()
+            }
+            baos.toByteArray()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        return try {
+            val cleanSellerId = sellerUserId.ifBlank { currentUser.uid }
+                .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            val storagePath = "nursery_images/$cleanSellerId/${UUID.randomUUID()}.jpg"
+            val ref = Firebase.storage.reference.child(storagePath)
+            ref.putBytes(compressed).await()
+            val url = ref.downloadUrl.await().toString()
+            Result.success(
+                UploadedEquipmentPhoto(
+                    storagePath = storagePath,
+                    downloadUrl = url,
+                    byteSize = compressed.size
+                )
+            )
+        } catch (e: Exception) {
+            Log.w("MachineryStorage", "Nursery camera upload failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadConnectAttachmentPhoto(
+        context: Context,
+        folderScope: String,
+        uri: Uri
+    ): Result<UploadedEquipmentPhoto> {
+        val currentUser = try {
+            Firebase.auth.currentUser
+        } catch (_: Exception) {
+            null
+        }
+        if (currentUser == null || currentUser.uid.isBlank()) {
+            return Result.failure(IllegalStateException("Google Sign-In required before uploading attachments"))
+        }
+
+        val compressed = compressUriToJpeg(context, uri).getOrElse {
+            return Result.failure(it)
+        }
+
+        return try {
+            val cleanScope = folderScope.ifBlank { currentUser.uid }
+                .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            val storagePath = "connect_attachments/$cleanScope/${UUID.randomUUID()}.jpg"
+            val ref = Firebase.storage.reference.child(storagePath)
+            ref.putBytes(compressed).await()
+            val url = ref.downloadUrl.await().toString()
+            Result.success(
+                UploadedEquipmentPhoto(
+                    storagePath = storagePath,
+                    downloadUrl = url,
+                    byteSize = compressed.size
+                )
+            )
+        } catch (e: Exception) {
+            Log.w("MachineryStorage", "Connect attachment upload deferred: ${e.message}")
+            Result.failure(e)
+        }
+    }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -30,11 +32,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddBusiness
@@ -46,13 +46,18 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Whatsapp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,6 +65,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,9 +76,12 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -87,24 +96,45 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.datasource.StarterNurseryDatabase
+import com.example.data.local.entity.FraudTargetType
+import com.example.data.local.session.UserSessionManager
 import com.example.data.model.AppLanguage
+import com.example.data.model.AppUserRole
+import com.example.data.model.ConnectContextType
 import com.example.data.model.FraudSeedReport
 import com.example.data.model.ItemStockStatus
+import com.example.data.model.NurseryApplicationStatus
 import com.example.data.model.NurseryBusiness
 import com.example.data.model.NurseryCatalogueItem
+import com.example.data.model.NurseryOrder
+import com.example.data.model.NurseryProduct
+import com.example.data.model.NurseryProductCategory
 import com.example.data.model.PlantCategory
 import com.example.data.model.SeedCategory
 import com.example.data.model.SeedItem
+import com.example.data.model.SellerDashboardMetrics
 import com.example.data.model.WholesaleQuoteRequest
+import com.example.data.notification.OrderNotificationManager
 import com.example.data.remote.FirestoreRepository
+import com.example.data.remote.NurseryApplicationRepository
+import com.example.data.remote.NurseryDeliveryRepository
+import com.example.data.remote.NurseryProductRepository
+import com.example.data.repository.TrustAndSafetyRepository
 import com.example.ui.theme.AgriAlertRed
 import com.example.ui.theme.AgriEarthSecondary
 import com.example.ui.theme.AgriGreenPrimary
 import com.example.ui.theme.AgriGreenPrimaryContainer
+import com.example.ui.theme.RoyalGold
+import com.example.ui.theme.RoyalGreenEmerald
+import com.example.ui.theme.RoyalSoftGold
+import com.example.ui.trust.FraudReportDialog
+import com.example.util.L10n
 import com.example.util.safeStartActivity
 import com.example.util.toLocalizedIntOrNull
 import kotlinx.coroutines.CancellationException
@@ -121,33 +151,81 @@ fun NurserySeedMarketScreen(
     onOpenNurseryProfile: (String) -> Unit = {},
     onOpenPlantKingdom: () -> Unit = {},
     onOpenNurseryDirectory: () -> Unit = {},
-    onOpenNurseryMap: () -> Unit = {}
+    onOpenNurseryMap: () -> Unit = {},
+    onOpenSellerDashboard: () -> Unit = {},
+    onOpenConnectChat: (otherUserId: String, otherName: String, roleLabel: String, contextType: String, contextId: String, contextTitle: String) -> Unit = { _, _, _, _, _, _ -> },
+    initialTab: Int = 0,
+    initialOrderId: String? = null
 ) {
+    BackHandler { onBack() }
+
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val repo = remember { FirestoreRepository(context) }
+    val legacyRepo = remember { FirestoreRepository(context) }
+    val productRepo = remember { NurseryProductRepository(context) }
+    val deliveryRepo = remember { NurseryDeliveryRepository(context) }
+    val appRepo = remember { NurseryApplicationRepository(context) }
+    val trustRepo = remember { TrustAndSafetyRepository(context) }
+    val notifManager = remember { OrderNotificationManager(context) }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val isAdmin = remember(userId) { UserSessionManager.isAdmin(context) }
+
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var selectedOrderForTrackingId by remember(initialOrderId) { mutableStateOf(initialOrderId) }
+
     var searchQuery by remember { mutableStateOf("") }
-    var selectedPlantCategory by remember { mutableStateOf<PlantCategory?>(null) }
+    var buySubView by remember { mutableStateOf("LIVE_PLANTS") }
+    var selectedLiveCategory by remember { mutableStateOf<String?>(null) }
     var selectedSeedCategory by remember { mutableStateOf<SeedCategory?>(null) }
     var filterVerifiedOnly by remember { mutableStateOf(false) }
-    var filterWholesaleOnly by remember { mutableStateOf(false) }
+    var filterDeliveryOnly by remember { mutableStateOf(false) }
 
-    // Dialog state
+    // Cloud sync & realtime listeners
+    LaunchedEffect(userId, isAdmin) {
+        productRepo.pullFromFirestore(sellerUserId = userId, isAdmin = isAdmin)
+        deliveryRepo.pullDeliveryPartnersFromFirestore()
+        productRepo.observeLiveOrdersRealtime(userId = userId, isAdmin = isAdmin).collect {}
+    }
+
+    val liveProducts by productRepo.observeApprovedMarketplaceProducts().collectAsState(initial = emptyList())
+    val cartItems by productRepo.observeCartForUser(userId).collectAsState(initial = emptyList())
+    val customerOrders by productRepo.observeOrdersForCustomer(userId).collectAsState(initial = emptyList())
+    val sellerProducts by productRepo.observeProductsBySeller(userId).collectAsState(initial = emptyList())
+    val sellerOrders by productRepo.observeOrdersForSeller(userId).collectAsState(initial = emptyList())
+    val sellerMetrics by productRepo.getMetricsForSeller(userId).collectAsState(initial = SellerDashboardMetrics())
+    val nurseryApps by appRepo.allApplicationsFlow.collectAsState(initial = emptyList())
+    val suspendedSellerIds by trustRepo.observeSuspendedSellerIds().collectAsState(initial = emptySet())
+    val notifications by remember(userId) { notifManager.observeNotificationsForUser(userId) }.collectAsState(initial = emptyList())
+
+    val unreadNotificationsCount = remember(notifications) { notifications.count { !it.isRead } }
+    val totalCartQty = remember(cartItems) { cartItems.sumOf { it.quantity } }
+    val myApp = remember(nurseryApps, userId) { nurseryApps.firstOrNull { it.userId == userId } }
+    val isSellerSuspended = remember(suspendedSellerIds, userId, myApp) {
+        (userId in suspendedSellerIds) || (myApp?.id in suspendedSellerIds) ||
+            (myApp?.status == NurseryApplicationStatus.SUSPENDED.code)
+    }
+    val isApprovedSeller = remember(isAdmin, myApp, isSellerSuspended) {
+        !isSellerSuspended && (
+            isAdmin ||
+                (UserSessionManager.isNurseryOwner(context) && myApp?.status != NurseryApplicationStatus.REJECTED.code) ||
+                (myApp != null && myApp.userId == userId && myApp.status == NurseryApplicationStatus.APPROVED.code)
+            )
+    }
+
+    // Dialog states
+    var showCartDialog by remember { mutableStateOf(false) }
+    var placedOrderConfirmation by remember { mutableStateOf<Pair<NurseryOrder, String>?>(null) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
     var selectedNurseryForDetail by remember { mutableStateOf<NurseryBusiness?>(null) }
-    var quoteRequestItem by remember { mutableStateOf<Pair<String, String>?>(null) } // (ItemName, TargetNurseryName)
+    var quoteRequestItem by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showRegisterNurseryDialog by remember { mutableStateOf(false) }
     var showFraudReportDialog by remember { mutableStateOf(false) }
+    var reportingProduct by remember { mutableStateOf<NurseryProduct?>(null) }
+    var detailProduct by remember { mutableStateOf<NurseryProduct?>(null) }
 
     val favoriteIds = remember { mutableStateListOf<String>() }
-
-    val nurseries = remember {
-        StarterNurseryDatabase.starterNurseries
-    }
-    val seeds = remember {
-        StarterNurseryDatabase.starterSeeds
-    }
+    val nurseries = remember { StarterNurseryDatabase.starterNurseries }
+    val seeds = remember { StarterNurseryDatabase.starterSeeds }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -158,9 +236,9 @@ fun NurserySeedMarketScreen(
                     Column {
                         Text(
                             text = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "🌱 নার্সারি ও বীজ বাজার"
-                                AppLanguage.HINDI -> "🌱 नर्सरी व बीज बाज़ार"
-                                AppLanguage.ENGLISH -> "Nursery & Seed Market"
+                                AppLanguage.BENGALI -> "🌱 নার্সারি ও বীজ হাব"
+                                AppLanguage.HINDI -> "🌱 नर्सरी व बीज हब"
+                                AppLanguage.ENGLISH -> "Nursery Hub"
                             },
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
@@ -169,11 +247,11 @@ fun NurserySeedMarketScreen(
                         )
                         Text(
                             text = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "শিলিগুড়ি ও উত্তরবঙ্গ চারা গাছ ও বীজ হাব"
-                                AppLanguage.HINDI -> "सिलीगुड़ी व उत्तर बंगाल पौध व बीज केंद्र"
-                                AppLanguage.ENGLISH -> "Siliguri & North Bengal Plants & Seeds Hub"
+                                AppLanguage.BENGALI -> "চারা ক্রয়, বিক্রয়, অর্ডার ও ডেলিভারি ট্র্যাকিং"
+                                AppLanguage.HINDI -> "पौधे खरीद, बिक्री, ऑर्डर और डिलीवरी ट्रैकिंग"
+                                AppLanguage.ENGLISH -> "Buy, Sell, Orders & Live Delivery Tracking"
                             },
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -186,6 +264,34 @@ fun NurserySeedMarketScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showCartDialog = true },
+                        modifier = Modifier.size(48.dp).testTag("nursery_btn_cart")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (totalCartQty > 0) {
+                                    Badge { Text("$totalCartQty") }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.ShoppingCart, contentDescription = L10n.t("nursery_cart_title", currentLanguage), tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    IconButton(
+                        onClick = { showNotificationsDialog = true },
+                        modifier = Modifier.size(48.dp).testTag("nursery_btn_notifications")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotificationsCount > 0) {
+                                    Badge { Text("$unreadNotificationsCount") }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.Notifications, contentDescription = "Notifications")
+                        }
+                    }
                     IconButton(
                         onClick = { onOpenNurseryRegistration() },
                         modifier = Modifier.size(48.dp).testTag("nursery_btn_register")
@@ -219,518 +325,801 @@ fun NurserySeedMarketScreen(
                     .widthIn(max = 760.dp)
                     .imePadding()
             ) {
-            // Search Input
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .testTag("nursery_search_input"),
-                placeholder = {
-                    Text(
-                        when (currentLanguage) {
-                            AppLanguage.BENGALI -> "গাছ, ফল, বীজ, বা নার্সারির নাম লিখুন..."
-                            AppLanguage.HINDI -> "पौधे, फल, बीज या नर्सरी का नाम लिखें..."
-                            AppLanguage.ENGLISH -> "Search plants, seeds, nursery, variety..."
-                        }
-                    )
-                },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear")
-                        }
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                shape = RoundedCornerShape(12.dp)
-            )
-
-            // Quick Entry Bar to Plant Kingdom Library, 22-District Directory, & Map
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    OutlinedButton(
-                        onClick = onOpenPlantKingdom,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("market_btn_plant_kingdom"),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "🌿 উদ্ভিদ ভাণ্ডার (১২৪+)"
-                                AppLanguage.HINDI -> "🌿 पौधा विश्वकोश (124+)"
-                                AppLanguage.ENGLISH -> "🌿 Plant Kingdom (124+)"
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-                item {
-                    OutlinedButton(
-                        onClick = onOpenNurseryDirectory,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("market_btn_wb_directory"),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "🏪 ২২ জেলা ডিরেক্টরি"
-                                AppLanguage.HINDI -> "🏪 22 ज़िला निर्देशिका"
-                                AppLanguage.ENGLISH -> "🏪 22-District Directory"
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-                item {
-                    OutlinedButton(
-                        onClick = onOpenNurseryMap,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("market_btn_nursery_map"),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "🗺️ ম্যাপ"
-                                AppLanguage.HINDI -> "🗺️ मैप"
-                                AppLanguage.ENGLISH -> "🗺️ Map"
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-
-            // Main 4 Tabs
-            ScrollableTabRow(
-                selectedTabIndex = selectedTab,
-                edgePadding = 16.dp,
-                containerColor = MaterialTheme.colorScheme.surface
-            ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = {
-                        Text(
-                            when (currentLanguage) {
-                                AppLanguage.BENGALI -> "🌱 নার্সারি ও চারা"
-                                AppLanguage.HINDI -> "🌱 नर्सरी व पौधे"
-                                AppLanguage.ENGLISH -> "🌱 Nurseries & Plants"
-                            },
-                            fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal
-                        )
-                    }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = {
-                        Text(
-                            when (currentLanguage) {
-                                AppLanguage.BENGALI -> "🌾 বীজ বাজার"
-                                AppLanguage.HINDI -> "🌾 बीज बाज़ार"
-                                AppLanguage.ENGLISH -> "🌾 Seed Market"
-                            },
-                            fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal
-                        )
-                    }
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = {
-                        Text(
-                            when (currentLanguage) {
-                                AppLanguage.BENGALI -> "📦 পাইকারি বাজার"
-                                AppLanguage.HINDI -> "📦 थोक बाज़ार"
-                                AppLanguage.ENGLISH -> "📦 Wholesale B2B"
-                            },
-                            fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal
-                        )
-                    }
-                )
-                Tab(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    text = {
-                        Text(
-                            when (currentLanguage) {
-                                AppLanguage.BENGALI -> "❤️ সংরক্ষিত (${favoriteIds.size})"
-                                AppLanguage.HINDI -> "❤️ पसंदीदा (${favoriteIds.size})"
-                                AppLanguage.ENGLISH -> "❤️ Favorites (${favoriteIds.size})"
-                            },
-                            fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal
-                        )
-                    }
-                )
-            }
-
-            // Quick Filter Chips Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = filterVerifiedOnly,
-                    onClick = { filterVerifiedOnly = !filterVerifiedOnly },
-                    label = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.Verified,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = if (filterVerifiedOnly) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
+                // Consolidated 4 Primary Hub Tabs
+                ScrollableTabRow(
+                    selectedTabIndex = selectedTab,
+                    edgePadding = 12.dp,
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        modifier = Modifier.testTag("nursery_hub_tab_buy"),
+                        text = {
                             Text(
-                                when (currentLanguage) {
-                                    AppLanguage.BENGALI -> "যাচাইকৃত"
-                                    AppLanguage.HINDI -> "सत्यापित"
-                                    AppLanguage.ENGLISH -> "Verified Only"
-                                },
-                                fontSize = 12.sp
+                                L10n.t("nursery_tab_buy", currentLanguage),
+                                fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 13.sp
                             )
                         }
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
-                )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        modifier = Modifier.testTag("nursery_hub_tab_orders"),
+                        text = {
+                            Text(
+                                "${L10n.t("nursery_tab_orders", currentLanguage)} (${customerOrders.size})",
+                                fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 13.sp
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        modifier = Modifier.testTag("nursery_hub_tab_sell"),
+                        text = {
+                            Text(
+                                L10n.t("nursery_tab_sell", currentLanguage),
+                                fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 13.sp
+                            )
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        modifier = Modifier.testTag("nursery_hub_tab_delivery"),
+                        text = {
+                            Text(
+                                L10n.t("nursery_tab_delivery", currentLanguage),
+                                fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 13.sp
+                            )
+                        }
+                    )
+                }
 
-                FilterChip(
-                    selected = filterWholesaleOnly,
-                    onClick = { filterWholesaleOnly = !filterWholesaleOnly },
-                    label = {
-                        Text(
-                            when (currentLanguage) {
-                                AppLanguage.BENGALI -> "পাইকারি (Bulk)"
-                                AppLanguage.HINDI -> "थोक (Bulk)"
-                                AppLanguage.ENGLISH -> "Wholesale"
+                when (selectedTab) {
+                    0 -> {
+                        // TAB 0: BUY PLANTS (Live Marketplace + Cart, Seed Market, Wholesale B2B, Saved)
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .testTag("nursery_search_input"),
+                            placeholder = {
+                                Text(
+                                    when (currentLanguage) {
+                                        AppLanguage.BENGALI -> "চারা, জাত, বীজ বা নার্সারি খুঁজুন..."
+                                        AppLanguage.HINDI -> "पौधे, किस्म, बीज या नर्सरी खोजें..."
+                                        AppLanguage.ENGLISH -> "Search plants, variety, seeds, nursery..."
+                                    }
+                                )
                             },
-                            fontSize = 12.sp
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            shape = RoundedCornerShape(12.dp)
                         )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                )
-            }
 
-            // Tab Content
-            when (selectedTab) {
-                0 -> {
-                    // Plants & Nurseries Tab
-                    PlantCategoriesHeader(
-                        selectedCategory = selectedPlantCategory,
-                        currentLanguage = currentLanguage,
-                        onSelectCategory = { selectedPlantCategory = if (selectedPlantCategory == it) null else it }
-                    )
+                        // Quick Entry Discovery Pills + Cart Summary Pill
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (totalCartQty > 0) {
+                                item {
+                                    Button(
+                                        onClick = { showCartDialog = true },
+                                        modifier = Modifier.heightIn(min = 44.dp).testTag("nursery_quick_cart_pill"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGreenEmerald, contentColor = Color.White),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("${L10n.t("nursery_cart_title", currentLanguage)} ($totalCartQty)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = onOpenPlantKingdom,
+                                    modifier = Modifier.heightIn(min = 44.dp).testTag("market_btn_plant_kingdom"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "🌿 উদ্ভিদ ভাণ্ডার"
+                                            AppLanguage.HINDI -> "🌿 पौधा विश्वकोश"
+                                            AppLanguage.ENGLISH -> "🌿 Plant Kingdom"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = onOpenNurseryDirectory,
+                                    modifier = Modifier.heightIn(min = 44.dp).testTag("market_btn_wb_directory"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "🏪 ২২ জেলা ডিরেক্টরি"
+                                            AppLanguage.HINDI -> "🏪 22 ज़िला निर्देशिका"
+                                            AppLanguage.ENGLISH -> "🏪 22-District Directory"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = onOpenNurseryMap,
+                                    modifier = Modifier.heightIn(min = 44.dp).testTag("market_btn_nursery_map"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "🗺️ ম্যাপ"
+                                            AppLanguage.HINDI -> "🗺️ मैप"
+                                            AppLanguage.ENGLISH -> "🗺️ Map"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
 
-                    val filteredNurseries = nurseries.filter { n ->
-                        val matchesQuery = searchQuery.isBlank() ||
-                                n.nameBn.contains(searchQuery, ignoreCase = true) ||
-                                n.nameEn.contains(searchQuery, ignoreCase = true) ||
-                                n.getDisplayName(currentLanguage).contains(searchQuery, ignoreCase = true) ||
-                                n.addressBn.contains(searchQuery, ignoreCase = true) ||
-                                n.getAddress(currentLanguage).contains(searchQuery, ignoreCase = true) ||
-                                n.catalogue.any {
-                                    it.nameBn.contains(searchQuery, ignoreCase = true) ||
-                                        it.nameEn.contains(searchQuery, ignoreCase = true) ||
-                                        it.getName(currentLanguage).contains(searchQuery, ignoreCase = true)
+                        // Consolidated Sub-section Chips inside Buy Tab
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val subSections = listOf(
+                                "LIVE_PLANTS" to when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "🪴 সরাসরি চারা কিনুন (${liveProducts.size})"
+                                    AppLanguage.HINDI -> "🪴 लाइव पौधे खरीदें (${liveProducts.size})"
+                                    AppLanguage.ENGLISH -> "🪴 Live Plants (${liveProducts.size})"
+                                },
+                                "SEED_MARKET" to when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "🌾 বীজ বাজার"
+                                    AppLanguage.HINDI -> "🌾 बीज बाज़ार"
+                                    AppLanguage.ENGLISH -> "🌾 Seed Market"
+                                },
+                                "WHOLESALE_B2B" to when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "📦 পাইকারি B2B"
+                                    AppLanguage.HINDI -> "📦 थोक B2B"
+                                    AppLanguage.ENGLISH -> "📦 Wholesale B2B"
+                                },
+                                "SAVED_FAVS" to "❤️ (${favoriteIds.size})"
+                            )
+                            items(subSections) { (code, label) ->
+                                FilterChip(
+                                    selected = buySubView == code,
+                                    onClick = { buySubView = code },
+                                    label = { Text(label, fontSize = 12.sp, fontWeight = if (buySubView == code) FontWeight.Bold else FontWeight.Normal) }
+                                )
+                            }
+                        }
+
+                        when (buySubView) {
+                            "LIVE_PLANTS" -> {
+                                // Live Product Category Filter Chips + Verification/Delivery toggles
+                                LazyRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    item {
+                                        FilterChip(
+                                            selected = selectedLiveCategory == null,
+                                            onClick = { selectedLiveCategory = null },
+                                            label = {
+                                                Text(
+                                                    when (currentLanguage) {
+                                                        AppLanguage.BENGALI -> "সব"
+                                                        AppLanguage.HINDI -> "सभी"
+                                                        AppLanguage.ENGLISH -> "All"
+                                                    },
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                        )
+                                    }
+                                    items(NurseryProductCategory.values()) { cat ->
+                                        FilterChip(
+                                            selected = selectedLiveCategory == cat.code,
+                                            onClick = { selectedLiveCategory = if (selectedLiveCategory == cat.code) null else cat.code },
+                                            label = { Text("${cat.emoji} ${cat.getDisplayName(currentLanguage)}", fontSize = 12.sp) }
+                                        )
+                                    }
                                 }
 
-                        val matchesCategory = selectedPlantCategory == null || n.categories.contains(selectedPlantCategory)
-                        val matchesVerified = !filterVerifiedOnly || n.isVerified
-                        val matchesWholesale = !filterWholesaleOnly || n.isWholesale
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = filterVerifiedOnly,
+                                        onClick = { filterVerifiedOnly = !filterVerifiedOnly },
+                                        label = { Text(if (currentLanguage == AppLanguage.ENGLISH) "Verified" else if (currentLanguage == AppLanguage.HINDI) "सत्यापित" else "যাচাইকৃত", fontSize = 12.sp) }
+                                    )
+                                    FilterChip(
+                                        selected = filterDeliveryOnly,
+                                        onClick = { filterDeliveryOnly = !filterDeliveryOnly },
+                                        label = { Text(L10n.t("field_delivery_available", currentLanguage), fontSize = 12.sp) }
+                                    )
+                                }
 
-                        matchesQuery && matchesCategory && matchesVerified && matchesWholesale
+                                val filteredLive = remember(
+                                    liveProducts,
+                                    searchQuery,
+                                    selectedLiveCategory,
+                                    filterVerifiedOnly,
+                                    filterDeliveryOnly,
+                                    suspendedSellerIds,
+                                    nurseryApps
+                                ) {
+                                    liveProducts.filter { p ->
+                                        val notSuspended = p.sellerUserId !in suspendedSellerIds && p.nurseryId !in suspendedSellerIds
+                                        val matchesCat = selectedLiveCategory == null || p.category.equals(selectedLiveCategory, ignoreCase = true)
+                                        val matchedApp = nurseryApps.firstOrNull {
+                                            it.id == p.nurseryId || (p.sellerUserId.isNotBlank() && it.userId == p.sellerUserId)
+                                        }
+                                        val isVerified = matchedApp?.status == NurseryApplicationStatus.APPROVED.code
+                                        val matchesVerified = !filterVerifiedOnly || isVerified
+                                        val matchesDelivery = !filterDeliveryOnly || p.deliveryAvailable
+                                        val matchesQuery = searchQuery.isBlank() ||
+                                            p.productName.contains(searchQuery, ignoreCase = true) ||
+                                            p.variety.contains(searchQuery, ignoreCase = true) ||
+                                            p.nurseryName.contains(searchQuery, ignoreCase = true) ||
+                                            p.productLocation.contains(searchQuery, ignoreCase = true)
+                                        notSuspended && matchesCat && matchesVerified && matchesDelivery && matchesQuery
+                                    }
+                                }
+
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    item {
+                                        FraudSeedBanner(
+                                            currentLanguage = currentLanguage,
+                                            onReportClick = { showFraudReportDialog = true }
+                                        )
+                                    }
+                                    if (filteredLive.isEmpty()) {
+                                        item {
+                                            EmptyStateCard(
+                                                title = when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "কোনো অনুমোদিত নার্সারি পণ্য মেলেনি"
+                                                    AppLanguage.HINDI -> "कोई स्वीकृत नर्सरी उत्पाद नहीं मिला"
+                                                    AppLanguage.ENGLISH -> "No approved nursery listings match your filter"
+                                                },
+                                                subtitle = when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "অন্যান্য বিভাগ বা ২২ জেলা নার্সারি ডিরেক্টরি দেখুন"
+                                                    AppLanguage.HINDI -> "अन्य श्रेणी या 22-ज़िला नर्सरी निर्देशिका देखें"
+                                                    AppLanguage.ENGLISH -> "Try clearing filters or browse the 22-District Nursery Directory"
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        items(filteredLive, key = { it.id }) { prod ->
+                                            val matchedApp = nurseryApps.firstOrNull {
+                                                it.id == prod.nurseryId || (prod.sellerUserId.isNotBlank() && it.userId == prod.sellerUserId)
+                                            }
+                                            val isVerifiedSeller = matchedApp?.status == NurseryApplicationStatus.APPROVED.code
+                                            val canChatThisSeller = prod.sellerUserId.isNotBlank() &&
+                                                prod.sellerUserId != userId &&
+                                                prod.sellerUserId !in suspendedSellerIds
+                                            NurseryLiveProductCard(
+                                                product = prod,
+                                                currentLanguage = currentLanguage,
+                                                isVerifiedSeller = isVerifiedSeller,
+                                                onAddToCart = { qty ->
+                                                    coroutineScope.launch {
+                                                        val res = productRepo.addToCart(userId, prod, qty)
+                                                        if (res.isSuccess) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                "${prod.getDisplayName(currentLanguage)} x$qty",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        } else {
+                                                            Toast.makeText(
+                                                                context,
+                                                                res.exceptionOrNull()?.localizedMessage ?: "Failed to add to cart",
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }
+                                                    }
+                                                },
+                                                onViewNurseryProfile = {
+                                                    val profileId = matchedApp?.id ?: prod.nurseryId
+                                                    if (profileId.isNotBlank()) onOpenNurseryProfile(profileId)
+                                                },
+                                                onReport = { reportingProduct = prod },
+                                                onClickCard = { detailProduct = prod },
+                                                onContactSeller = if (canChatThisSeller) {
+                                                    {
+                                                        onOpenConnectChat(
+                                                            prod.sellerUserId,
+                                                            prod.getDisplayNurseryName(currentLanguage),
+                                                            AppUserRole.NURSERY_SELLER.enLabel,
+                                                            ConnectContextType.NURSERY_PRODUCT,
+                                                            prod.id,
+                                                            prod.getDisplayName(currentLanguage)
+                                                        )
+                                                    }
+                                                } else null
+                                            )
+                                        }
+                                    }
+                                    item { Spacer(modifier = Modifier.height(24.dp)) }
+                                }
+                            }
+                            "SEED_MARKET" -> {
+                                SeedCategoriesHeader(
+                                    selectedCategory = selectedSeedCategory,
+                                    currentLanguage = currentLanguage,
+                                    onSelectCategory = { selectedSeedCategory = if (selectedSeedCategory == it) null else it }
+                                )
+                                val filteredSeeds = seeds.filter { s ->
+                                    val matchesQuery = searchQuery.isBlank() ||
+                                        s.cropNameBn.contains(searchQuery, ignoreCase = true) ||
+                                        s.cropNameEn.contains(searchQuery, ignoreCase = true) ||
+                                        s.getCropName(currentLanguage).contains(searchQuery, ignoreCase = true) ||
+                                        s.varietyBn.contains(searchQuery, ignoreCase = true) ||
+                                        s.getVariety(currentLanguage).contains(searchQuery, ignoreCase = true) ||
+                                        s.brandName.contains(searchQuery, ignoreCase = true) ||
+                                        s.nurseryName.contains(searchQuery, ignoreCase = true)
+                                    val matchesCategory = selectedSeedCategory == null || s.category == selectedSeedCategory
+                                    val matchesVerified = !filterVerifiedOnly || s.isVerified
+                                    matchesQuery && matchesCategory && matchesVerified
+                                }
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    item { CertifiedSeedPolicyCard(currentLanguage = currentLanguage) }
+                                    if (filteredSeeds.isEmpty()) {
+                                        item {
+                                            EmptyStateCard(
+                                                title = when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "কোনো বীজ তালিকা পাওয়া যায়নি"
+                                                    AppLanguage.HINDI -> "कोई बीज सूची नहीं मिली"
+                                                    AppLanguage.ENGLISH -> "No seed listings found"
+                                                },
+                                                subtitle = when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "অনুসন্ধান ফিল্টার পরিবর্তন করুন"
+                                                    AppLanguage.HINDI -> "अन्य खोज फ़िल्टर आज़माएं"
+                                                    AppLanguage.ENGLISH -> "Try other search filters"
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        items(filteredSeeds, key = { it.id }) { seed ->
+                                            SeedCard(
+                                                seed = seed,
+                                                currentLanguage = currentLanguage,
+                                                isFavorite = favoriteIds.contains(seed.id),
+                                                onToggleFavorite = {
+                                                    if (favoriteIds.contains(seed.id)) favoriteIds.remove(seed.id)
+                                                    else favoriteIds.add(seed.id)
+                                                },
+                                                onRequestQuote = {
+                                                    quoteRequestItem = Pair(
+                                                        seed.getCropName(currentLanguage) + " (" + seed.getVariety(currentLanguage) + ")",
+                                                        seed.nurseryName
+                                                    )
+                                                },
+                                                onCall = { launchPhoneCall(context, seed.nurseryPhone, currentLanguage) },
+                                                onWhatsapp = {
+                                                    val waMsg = when (currentLanguage) {
+                                                        AppLanguage.BENGALI -> "নমস্কার, ${seed.getCropName(currentLanguage)} (${seed.getVariety(currentLanguage)}) বীজ প্যাকেটের অর্ডার দিতে চাই।"
+                                                        AppLanguage.HINDI -> "नमस्ते, मुझे ${seed.getCropName(currentLanguage)} (${seed.getVariety(currentLanguage)}) बीज पैकेट ऑर्डर करना है।"
+                                                        AppLanguage.ENGLISH -> "Hello, I would like to order ${seed.getCropName(currentLanguage)} (${seed.getVariety(currentLanguage)}) seed packets."
+                                                    }
+                                                    launchWhatsApp(context, seed.nurseryWhatsapp, waMsg, currentLanguage)
+                                                }
+                                            )
+                                        }
+                                    }
+                                    item { Spacer(modifier = Modifier.height(24.dp)) }
+                                }
+                            }
+                            "WHOLESALE_B2B" -> {
+                                WholesaleMarketView(
+                                    currentLanguage = currentLanguage,
+                                    nurseries = nurseries.filter { it.isWholesale },
+                                    onRequestCustomQuote = {
+                                        val itemTitle = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "পাইকারি চাহিদা (Bulk Order)"
+                                            AppLanguage.HINDI -> "थोक मांग (Bulk Order)"
+                                            AppLanguage.ENGLISH -> "Bulk Wholesale Order"
+                                        }
+                                        val targetTitle = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "যেকোনো সার্টিফাইড নার্সারি"
+                                            AppLanguage.HINDI -> "कोई भी प्रमाणित नर्सरी"
+                                            AppLanguage.ENGLISH -> "Any Certified Nursery"
+                                        }
+                                        quoteRequestItem = Pair(itemTitle, targetTitle)
+                                    },
+                                    onSelectNursery = { selectedNurseryForDetail = it }
+                                )
+                            }
+                            "SAVED_FAVS" -> {
+                                val favNurseries = nurseries.filter { favoriteIds.contains(it.id) }
+                                val favSeeds = seeds.filter { favoriteIds.contains(it.id) }
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    if (favNurseries.isEmpty() && favSeeds.isEmpty()) {
+                                        item {
+                                            EmptyStateCard(
+                                                title = when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "কোনো পছন্দের আইটেম সংরক্ষিত নেই"
+                                                    AppLanguage.HINDI -> "अभी कोई पसंदीदा आइटम नहीं सहेजा गया"
+                                                    AppLanguage.ENGLISH -> "No saved favorites yet"
+                                                },
+                                                subtitle = when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "বীজ কার্ডের হার্ট আইকনে ট্যাপ করে সংরক্ষণ করুন"
+                                                    AppLanguage.HINDI -> "बीज कार्ड पर हार्ट आइकन दबाकर सहेजें"
+                                                    AppLanguage.ENGLISH -> "Tap the heart icon on any card to save it here"
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        items(favSeeds, key = { "fav_s_${it.id}" }) { s ->
+                                            SeedCard(
+                                                seed = s,
+                                                currentLanguage = currentLanguage,
+                                                isFavorite = true,
+                                                onToggleFavorite = { favoriteIds.remove(s.id) },
+                                                onRequestQuote = { quoteRequestItem = Pair(s.getCropName(currentLanguage), s.nurseryName) },
+                                                onCall = { launchPhoneCall(context, s.nurseryPhone, currentLanguage) },
+                                                onWhatsapp = {
+                                                    launchWhatsApp(context, s.nurseryWhatsapp, s.getCropName(currentLanguage), currentLanguage)
+                                                }
+                                            )
+                                        }
+                                    }
+                                    item { Spacer(modifier = Modifier.height(24.dp)) }
+                                }
+                            }
+                        }
                     }
 
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    1 -> {
+                        // TAB 1: MY ORDERS & LIVE TRACKING
+                        NurseryMyOrdersTab(
+                            userId = userId,
+                            currentLanguage = currentLanguage,
+                            productRepo = productRepo,
+                            deliveryRepo = deliveryRepo,
+                            initialSelectedOrderId = selectedOrderForTrackingId,
+                            onChatWithUser = onOpenConnectChat
+                        )
+                    }
+
+                    2 -> {
+                        // TAB 2: SELL PLANTS / SELLER DESK
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.5f)),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Icon(Icons.Default.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            Text(
+                                                text = L10n.t("nursery_tab_sell", currentLanguage),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        if (isApprovedSeller) {
+                                            Text(
+                                                text = myApp?.let {
+                                                    if (currentLanguage == AppLanguage.BENGALI) it.nurseryNameBn.ifBlank { it.nurseryNameEn }
+                                                    else it.nurseryNameEn.ifBlank { it.nurseryNameBn }
+                                                } ?: L10n.t("seller_verified_badge", currentLanguage),
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.weight(1f)) {
+                                                    Column(modifier = Modifier.padding(10.dp)) {
+                                                        Text("${sellerProducts.size}", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                                                        Text(L10n.t("seller_my_products", currentLanguage), fontSize = 11.sp)
+                                                    }
+                                                }
+                                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.weight(1f)) {
+                                                    Column(modifier = Modifier.padding(10.dp)) {
+                                                        Text("${sellerOrders.size}", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = RoyalGold)
+                                                        Text(L10n.t("seller_orders", currentLanguage), fontSize = 11.sp)
+                                                    }
+                                                }
+                                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.weight(1f)) {
+                                                    Column(modifier = Modifier.padding(10.dp)) {
+                                                        Text("₹${sellerMetrics.totalSalesAmount.toInt()}", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = RoyalGreenEmerald)
+                                                        Text(L10n.t("seller_sales_history", currentLanguage), fontSize = 11.sp)
+                                                    }
+                                                }
+                                            }
+                                            Button(
+                                                onClick = onOpenSellerDashboard,
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("nursery_hub_open_seller_dash_btn"),
+                                                colors = ButtonDefaults.buttonColors(containerColor = RoyalGreenEmerald, contentColor = Color.White),
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Text(L10n.t("seller_dashboard", currentLanguage), fontWeight = FontWeight.Bold)
+                                            }
+                                        } else {
+                                            val statusLabel = when {
+                                                isSellerSuspended -> NurseryApplicationStatus.SUSPENDED.getLabel(currentLanguage)
+                                                myApp != null -> NurseryApplicationStatus.fromCode(myApp.status).getLabel(currentLanguage)
+                                                else -> when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "আবেদন জমা দেওয়া হয়নি"
+                                                    AppLanguage.HINDI -> "आवेदन जमा नहीं हुआ है"
+                                                    AppLanguage.ENGLISH -> "Not applied yet"
+                                                }
+                                            }
+                                            Text(
+                                                text = when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "চারা ও বীজ বিক্রি করার আগে অ্যাডমিন যাচাইকরণ এবং বিক্রেতা অনুমোদন প্রয়োজন।"
+                                                    AppLanguage.HINDI -> "पौधे व बीज बेचने से पहले एडमिन सत्यापन और विक्रेता स्वीकृति आवश्यक है।"
+                                                    AppLanguage.ENGLISH -> "Admin verification and Nursery Seller approval is required before publishing plant listings."
+                                                },
+                                                fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Text("Status: $statusLabel", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            if (!myApp?.adminRejectionReason.isNullOrBlank()) {
+                                                Text(
+                                                    text = myApp?.adminRejectionReason.orEmpty(),
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                            Button(
+                                                onClick = onOpenNurseryRegistration,
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("nursery_hub_register_seller_btn"),
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Icon(Icons.Default.AddBusiness, contentDescription = null)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    when (currentLanguage) {
+                                                        AppLanguage.BENGALI -> "নার্সারি বিক্রেতা হিসেবে নিবন্ধন করুন"
+                                                        AppLanguage.HINDI -> "नर्सरी विक्रेता के रूप में पंजीकरण करें"
+                                                        AppLanguage.ENGLISH -> "Register as Nursery Seller"
+                                                    },
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    3 -> {
+                        // TAB 3: INTEGRATED DELIVERY PARTNER MODE
+                        NurseryDeliveryPartnerTab(
+                            userId = userId,
+                            defaultName = farmerName,
+                            currentLanguage = currentLanguage,
+                            deliveryRepo = deliveryRepo,
+                            onChatWithUser = onOpenConnectChat
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Cart & Checkout Dialog
+    if (showCartDialog) {
+        NurseryCartAndCheckoutDialog(
+            userId = userId,
+            defaultName = farmerName,
+            currentLanguage = currentLanguage,
+            productRepo = productRepo,
+            cartItems = cartItems,
+            onDismiss = { showCartDialog = false },
+            onOrderPlacedShowTracking = { order, otpCode ->
+                showCartDialog = false
+                placedOrderConfirmation = order to otpCode
+            }
+        )
+    }
+
+    // Post-checkout private 6-digit OTP confirmation modal
+    placedOrderConfirmation?.let { (order, otpCode) ->
+        OrderPlacedOtpConfirmationDialog(
+            order = order,
+            otpCode = otpCode,
+            currentLanguage = currentLanguage,
+            onDismiss = { placedOrderConfirmation = null },
+            onOpenTracking = {
+                placedOrderConfirmation = null
+                selectedOrderForTrackingId = order.id
+                selectedTab = 1
+            }
+        )
+    }
+
+    // Notifications Inbox Dialog
+    if (showNotificationsDialog) {
+        AlertDialog(
+            onDismissRequest = { showNotificationsDialog = false },
+            title = {
+                Text(
+                    text = when (currentLanguage) {
+                        AppLanguage.BENGALI -> "অর্ডার ও ডেলিভারি বিজ্ঞপ্তি"
+                        AppLanguage.HINDI -> "ऑर्डर व डिलीवरी सूचनाएं"
+                        AppLanguage.ENGLISH -> "Order & Delivery Notifications"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (notifications.isEmpty()) {
                         item {
-                            FraudSeedBanner(
-                                currentLanguage = currentLanguage,
-                                onReportClick = { showFraudReportDialog = true }
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "এখনো কোনো বিজ্ঞপ্তি নেই।"
+                                    AppLanguage.HINDI -> "अभी कोई सूचना नहीं है।"
+                                    AppLanguage.ENGLISH -> "No notifications yet."
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-
-                        if (filteredNurseries.isEmpty()) {
-                            item {
-                                EmptyStateCard(
-                                    title = when (currentLanguage) {
-                                        AppLanguage.BENGALI -> "কোনো নার্সারি পাওয়া যায়নি"
-                                        AppLanguage.HINDI -> "कोई नर्सरी नहीं मिली"
-                                        AppLanguage.ENGLISH -> "No nurseries found"
+                    } else {
+                        items(notifications, key = { it.id }) { n ->
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        coroutineScope.launch { notifManager.markNotificationRead(n.id) }
+                                        showNotificationsDialog = false
+                                        selectedOrderForTrackingId = n.orderId
+                                        selectedTab = 1
                                     },
-                                    subtitle = when (currentLanguage) {
-                                        AppLanguage.BENGALI -> "অনুসন্ধানের শর্ত পরিবর্তন করে দেখুন"
-                                        AppLanguage.HINDI -> "खोज या फ़िल्टर बदलकर देखें"
-                                        AppLanguage.ENGLISH -> "Try clearing search or filters"
-                                    }
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (n.isRead) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                                 )
-                            }
-                        } else {
-                            items(filteredNurseries, key = { it.id }) { nursery ->
-                                NurseryCard(
-                                    nursery = nursery,
-                                    currentLanguage = currentLanguage,
-                                    isFavorite = favoriteIds.contains(nursery.id),
-                                    onToggleFavorite = {
-                                        if (favoriteIds.contains(nursery.id)) favoriteIds.remove(nursery.id)
-                                        else favoriteIds.add(nursery.id)
-                                    },
-                                    onViewCatalogue = { selectedNurseryForDetail = nursery },
-                                    onRequestQuote = {
-                                        val itemLabel = when (currentLanguage) {
-                                            AppLanguage.BENGALI -> "গাছ ও চারা"
-                                            AppLanguage.HINDI -> "पौधे व कलम"
-                                            AppLanguage.ENGLISH -> "Plants & Saplings"
-                                        }
-                                        quoteRequestItem = Pair(itemLabel, nursery.getDisplayName(currentLanguage))
-                                    },
-                                    onCall = { launchPhoneCall(context, nursery.phone, currentLanguage) },
-                                    onWhatsapp = {
-                                        val waMsg = when (currentLanguage) {
-                                            AppLanguage.BENGALI -> "নমস্কার, কৃষক সাথী অ্যাপ থেকে আপনার নার্সারির চারা সম্পর্কে জানতে চাই।"
-                                            AppLanguage.HINDI -> "नमस्ते, कृषक साथी ऐप से मैं आपकी नर्सरी के पौधों के बारे में जानना चाहता हूँ।"
-                                            AppLanguage.ENGLISH -> "Hello, I would like to inquire about plants from your nursery on Krishak Sathi."
-                                        }
-                                        launchWhatsApp(context, nursery.whatsapp, waMsg, currentLanguage)
-                                    }
-                                )
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(n.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(n.body, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
-                        item { Spacer(modifier = Modifier.height(24.dp)) }
                     }
                 }
-                1 -> {
-                    // Seed Market Tab
-                    SeedCategoriesHeader(
-                        selectedCategory = selectedSeedCategory,
-                        currentLanguage = currentLanguage,
-                        onSelectCategory = { selectedSeedCategory = if (selectedSeedCategory == it) null else it }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNotificationsDialog = false }) {
+                    Text(L10n.t("btn_cancel", currentLanguage))
+                }
+            }
+        )
+    }
+
+    // Individual Product Fraud Report Dialog
+    reportingProduct?.let { targetProd ->
+        val session = remember { UserSessionManager.getSession(context) }
+        FraudReportDialog(
+            targetName = "${targetProd.getDisplayName(currentLanguage)} — ${targetProd.getDisplayNurseryName(currentLanguage)}",
+            language = currentLanguage,
+            onDismiss = { reportingProduct = null },
+            onSubmit = { reasonCode, description ->
+                coroutineScope.launch {
+                    val res = trustRepo.submitFraudReport(
+                        targetType = FraudTargetType.NURSERY_PRODUCT,
+                        targetId = targetProd.id,
+                        targetName = "${targetProd.getDisplayName(currentLanguage)} (${targetProd.getDisplayNurseryName(currentLanguage)})",
+                        sellerUserId = targetProd.sellerUserId.ifBlank { targetProd.nurseryId },
+                        reasonCode = reasonCode,
+                        description = description,
+                        reporterUserId = userId,
+                        reporterName = session?.userName ?: farmerName
                     )
-
-                    val filteredSeeds = seeds.filter { s ->
-                        val matchesQuery = searchQuery.isBlank() ||
-                                s.cropNameBn.contains(searchQuery, ignoreCase = true) ||
-                                s.cropNameEn.contains(searchQuery, ignoreCase = true) ||
-                                s.getCropName(currentLanguage).contains(searchQuery, ignoreCase = true) ||
-                                s.varietyBn.contains(searchQuery, ignoreCase = true) ||
-                                s.getVariety(currentLanguage).contains(searchQuery, ignoreCase = true) ||
-                                s.brandName.contains(searchQuery, ignoreCase = true) ||
-                                s.nurseryName.contains(searchQuery, ignoreCase = true)
-
-                        val matchesCategory = selectedSeedCategory == null || s.category == selectedSeedCategory
-                        val matchesVerified = !filterVerifiedOnly || s.isVerified
-
-                        matchesQuery && matchesCategory && matchesVerified
-                    }
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        item {
-                            CertifiedSeedPolicyCard(currentLanguage = currentLanguage)
-                        }
-
-                        if (filteredSeeds.isEmpty()) {
-                            item {
-                                EmptyStateCard(
-                                    title = when (currentLanguage) {
-                                        AppLanguage.BENGALI -> "কোনো বীজ তালিকা পাওয়া যায়নি"
-                                        AppLanguage.HINDI -> "कोई बीज सूची नहीं मिली"
-                                        AppLanguage.ENGLISH -> "No seed listings found"
-                                    },
-                                    subtitle = when (currentLanguage) {
-                                        AppLanguage.BENGALI -> "অনুসন্ধান ফিল্টার পরিবর্তন করুন"
-                                        AppLanguage.HINDI -> "अन्य खोज फ़िल्टर आज़माएं"
-                                        AppLanguage.ENGLISH -> "Try other search filters"
-                                    }
-                                )
-                            }
-                        } else {
-                            items(filteredSeeds, key = { it.id }) { seed ->
-                                SeedCard(
-                                    seed = seed,
-                                    currentLanguage = currentLanguage,
-                                    isFavorite = favoriteIds.contains(seed.id),
-                                    onToggleFavorite = {
-                                        if (favoriteIds.contains(seed.id)) favoriteIds.remove(seed.id)
-                                        else favoriteIds.add(seed.id)
-                                    },
-                                    onRequestQuote = {
-                                        quoteRequestItem = Pair(
-                                            seed.getCropName(currentLanguage) + " (" + seed.getVariety(currentLanguage) + ")",
-                                            seed.nurseryName
-                                        )
-                                    },
-                                    onCall = { launchPhoneCall(context, seed.nurseryPhone, currentLanguage) },
-                                    onWhatsapp = {
-                                        val waMsg = when (currentLanguage) {
-                                            AppLanguage.BENGALI -> "নমস্কার, ${seed.getCropName(currentLanguage)} (${seed.getVariety(currentLanguage)}) বীজ প্যাকেটের অর্ডার দিতে চাই।"
-                                            AppLanguage.HINDI -> "नमस्ते, मुझे ${seed.getCropName(currentLanguage)} (${seed.getVariety(currentLanguage)}) बीज पैकेट ऑर्डर करना है।"
-                                            AppLanguage.ENGLISH -> "Hello, I would like to order ${seed.getCropName(currentLanguage)} (${seed.getVariety(currentLanguage)}) seed packets."
-                                        }
-                                        launchWhatsApp(context, seed.nurseryWhatsapp, waMsg, currentLanguage)
-                                    }
-                                )
-                            }
-                        }
-                        item { Spacer(modifier = Modifier.height(24.dp)) }
-                    }
-                }
-                2 -> {
-                    // Wholesale B2B Market
-                    WholesaleMarketView(
-                        currentLanguage = currentLanguage,
-                        nurseries = nurseries.filter { it.isWholesale },
-                        onRequestCustomQuote = {
-                            val itemTitle = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "পাইকারি চাহিদা (Bulk Order)"
-                                AppLanguage.HINDI -> "थोक मांग (Bulk Order)"
-                                AppLanguage.ENGLISH -> "Bulk Wholesale Order"
-                            }
-                            val targetTitle = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "যেকোনো সার্টিফাইড নার্সারি"
-                                AppLanguage.HINDI -> "कोई भी प्रमाणित नर्सरी"
-                                AppLanguage.ENGLISH -> "Any Certified Nursery"
-                            }
-                            quoteRequestItem = Pair(itemTitle, targetTitle)
-                        },
-                        onSelectNursery = { selectedNurseryForDetail = it }
-                    )
-                }
-                3 -> {
-                    // Favorites Tab
-                    val favNurseries = nurseries.filter { favoriteIds.contains(it.id) }
-                    val favSeeds = seeds.filter { favoriteIds.contains(it.id) }
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (favNurseries.isEmpty() && favSeeds.isEmpty()) {
-                            item {
-                                EmptyStateCard(
-                                    title = when (currentLanguage) {
-                                        AppLanguage.BENGALI -> "কোনো পছন্দের আইটেম সংরক্ষিত নেই"
-                                        AppLanguage.HINDI -> "अभी कोई पसंदीदा आइटम नहीं सहेजा गया"
-                                        AppLanguage.ENGLISH -> "No saved favorites yet"
-                                    },
-                                    subtitle = when (currentLanguage) {
-                                        AppLanguage.BENGALI -> "চারা বা বীজ কার্ডের হার্ট (❤️) আইকনে ট্যাপ করে সংরক্ষণ করুন"
-                                        AppLanguage.HINDI -> "किसी भी पौधे या बीज कार्ड पर हार्ट (❤️) आइकन दबाकर सहेजें"
-                                        AppLanguage.ENGLISH -> "Tap the heart icon on any card to save it here"
-                                    }
-                                )
-                            }
-                        } else {
-                            if (favNurseries.isNotEmpty()) {
-                                item {
-                                    Text(
-                                        text = when (currentLanguage) {
-                                            AppLanguage.BENGALI -> "সংরক্ষিত নার্সারি (${favNurseries.size})"
-                                            AppLanguage.HINDI -> "सहेजी गई नर्सरी (${favNurseries.size})"
-                                            AppLanguage.ENGLISH -> "Saved Nurseries (${favNurseries.size})"
-                                        },
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(vertical = 4.dp)
-                                    )
-                                }
-                                items(favNurseries, key = { "fav_n_${it.id}" }) { n ->
-                                    NurseryCard(
-                                        nursery = n,
-                                        currentLanguage = currentLanguage,
-                                        isFavorite = true,
-                                        onToggleFavorite = { favoriteIds.remove(n.id) },
-                                        onViewCatalogue = { selectedNurseryForDetail = n },
-                                        onRequestQuote = {
-                                            val itemLabel = when (currentLanguage) {
-                                                AppLanguage.BENGALI -> "গাছ ও চারা"
-                                                AppLanguage.HINDI -> "पौधे व कलम"
-                                                AppLanguage.ENGLISH -> "Plants & Saplings"
-                                            }
-                                            quoteRequestItem = Pair(itemLabel, n.getDisplayName(currentLanguage))
-                                        },
-                                        onCall = { launchPhoneCall(context, n.phone, currentLanguage) },
-                                        onWhatsapp = {
-                                            val msg = when (currentLanguage) {
-                                                AppLanguage.BENGALI -> "নমস্কার, সংরক্ষিত তালিকা থেকে আপনার সাথে যোগাযোগ করছি।"
-                                                AppLanguage.HINDI -> "नमस्ते, मैं अपनी पसंदीदा सूची से आपसे संपर्क कर रहा हूँ।"
-                                                AppLanguage.ENGLISH -> "Hello, contacting you from my saved favorites on Krishak Sathi."
-                                            }
-                                            launchWhatsApp(context, n.whatsapp, msg, currentLanguage)
-                                        }
-                                    )
-                                }
-                            }
-
-                            if (favSeeds.isNotEmpty()) {
-                                item {
-                                    Text(
-                                        text = when (currentLanguage) {
-                                            AppLanguage.BENGALI -> "সংরক্ষিত বীজ (${favSeeds.size})"
-                                            AppLanguage.HINDI -> "सहेजे गए बीज (${favSeeds.size})"
-                                            AppLanguage.ENGLISH -> "Saved Seeds (${favSeeds.size})"
-                                        },
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(vertical = 8.dp)
-                                    )
-                                }
-                                items(favSeeds, key = { "fav_s_${it.id}" }) { s ->
-                                    SeedCard(
-                                        seed = s,
-                                        currentLanguage = currentLanguage,
-                                        isFavorite = true,
-                                        onToggleFavorite = { favoriteIds.remove(s.id) },
-                                        onRequestQuote = { quoteRequestItem = Pair(s.getCropName(currentLanguage), s.nurseryName) },
-                                        onCall = { launchPhoneCall(context, s.nurseryPhone, currentLanguage) },
-                                        onWhatsapp = {
-                                            val msg = when (currentLanguage) {
-                                                AppLanguage.BENGALI -> "নমস্কার, ${s.getCropName(currentLanguage)} বীজ সম্পর্কে জানতে চাই।"
-                                                AppLanguage.HINDI -> "नमस्ते, मुझे ${s.getCropName(currentLanguage)} बीज के बारे में जानकारी चाहिए।"
-                                                AppLanguage.ENGLISH -> "Hello, I want to know more about ${s.getCropName(currentLanguage)} seeds."
-                                            }
-                                            launchWhatsApp(context, s.nurseryWhatsapp, msg, currentLanguage)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        item { Spacer(modifier = Modifier.height(24.dp)) }
+                    if (res.isSuccess) {
+                        Toast.makeText(context, L10n.t("fraud_report_submitted_toast", currentLanguage), Toast.LENGTH_LONG).show()
+                        reportingProduct = null
+                    } else {
+                        Toast.makeText(context, res.exceptionOrNull()?.localizedMessage ?: "Failed", Toast.LENGTH_LONG).show()
                     }
                 }
             }
+        )
+    }
+
+    // Connected Nursery Product Detail & Contact Seller Modal
+    detailProduct?.let { prod ->
+        val matchedApp = nurseryApps.firstOrNull {
+            it.id == prod.nurseryId || (prod.sellerUserId.isNotBlank() && it.userId == prod.sellerUserId)
         }
-        }
+        val prodSellerSuspended = (prod.sellerUserId in suspendedSellerIds) || (prod.nurseryId in suspendedSellerIds)
+        val isVerifiedProdSeller = !prodSellerSuspended && (matchedApp?.status == NurseryApplicationStatus.APPROVED.code)
+        NurseryProductDetailDialog(
+            product = prod,
+            currentUserId = userId,
+            currentUserName = farmerName,
+            currentLanguage = currentLanguage,
+            isVerifiedSeller = isVerifiedProdSeller,
+            isSellerSuspended = prodSellerSuspended,
+            onDismiss = { detailProduct = null },
+            onAddToCart = { qty ->
+                coroutineScope.launch {
+                    val res = productRepo.addToCart(userId, prod, qty)
+                    Toast.makeText(
+                        context,
+                        if (res.isSuccess) "${prod.getDisplayName(currentLanguage)} x$qty" else (res.exceptionOrNull()?.localizedMessage ?: "Failed"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onViewNurseryProfile = {
+                detailProduct = null
+                val profileId = matchedApp?.id ?: prod.nurseryId
+                if (profileId.isNotBlank()) onOpenNurseryProfile(profileId)
+            },
+            onContactSeller = {
+                onOpenConnectChat(
+                    prod.sellerUserId,
+                    prod.getDisplayNurseryName(currentLanguage),
+                    AppUserRole.NURSERY_SELLER.enLabel,
+                    ConnectContextType.NURSERY_PRODUCT,
+                    prod.id,
+                    prod.getDisplayName(currentLanguage)
+                )
+            },
+            onReport = {
+                detailProduct = null
+                reportingProduct = prod
+            }
+        )
     }
 
     // Nursery Detail Dialog
@@ -766,7 +1155,7 @@ fun NurserySeedMarketScreen(
             onSubmit = { req ->
                 coroutineScope.launch {
                     try {
-                        repo.submitWholesaleQuoteRequest(req)
+                        legacyRepo.submitWholesaleQuoteRequest(req)
                         val msg = when (currentLanguage) {
                             AppLanguage.BENGALI -> "পাইকারি কোটেশন অনুরোধ সফলভাবে পাঠানো হয়েছে!"
                             AppLanguage.HINDI -> "थोक कोटेशन अनुरोध सफलतापूर्वक भेजा गया!"
@@ -775,7 +1164,7 @@ fun NurserySeedMarketScreen(
                         Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         val offlineMsg = when (currentLanguage) {
                             AppLanguage.BENGALI -> "অনুরোধ গৃহীত হয়েছে (অফলাইন সংরক্ষিত)"
                             AppLanguage.HINDI -> "अनुरोध सहेजा गया (ऑफ़लाइन)"
@@ -789,7 +1178,6 @@ fun NurserySeedMarketScreen(
         )
     }
 
-    // Register Nursery Dialog
     if (showRegisterNurseryDialog) {
         RegisterNurseryDialog(
             farmerName = farmerName,
@@ -798,22 +1186,11 @@ fun NurserySeedMarketScreen(
             onSubmit = { nursery ->
                 coroutineScope.launch {
                     try {
-                        repo.registerNurseryBusiness(nursery, currentLanguage)
-                        val msg = when (currentLanguage) {
-                            AppLanguage.BENGALI -> "আপনার নার্সারি নিবন্ধিত হয়েছে! পর্যালোচনার পর যাচাই ব্যাজ যোগ হবে।"
-                            AppLanguage.HINDI -> "आपकी नर्सरी पंजीकृत हो गई है! समीक्षा के बाद सत्यापित बैज जुड़ जाएगा।"
-                            AppLanguage.ENGLISH -> "Your nursery has been registered! Verified badge will appear after review."
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        legacyRepo.registerNurseryBusiness(nursery, currentLanguage)
+                        Toast.makeText(context, "Registered", Toast.LENGTH_LONG).show()
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
-                        val savedMsg = when (currentLanguage) {
-                            AppLanguage.BENGALI -> "নিবন্ধন তথ্য সংরক্ষিত হয়েছে!"
-                            AppLanguage.HINDI -> "पंजीकरण विवरण सहेजा गया!"
-                            AppLanguage.ENGLISH -> "Registration details saved!"
-                        }
-                        Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {
                     }
                     showRegisterNurseryDialog = false
                 }
@@ -821,7 +1198,6 @@ fun NurserySeedMarketScreen(
         )
     }
 
-    // Fraud Report Dialog
     if (showFraudReportDialog) {
         ReportFraudDialog(
             farmerName = farmerName,
@@ -830,22 +1206,11 @@ fun NurserySeedMarketScreen(
             onSubmit = { report ->
                 coroutineScope.launch {
                     try {
-                        repo.submitFraudSeedReport(report)
-                        val msg = when (currentLanguage) {
-                            AppLanguage.BENGALI -> "অভিযোগ সফলভাবে গ্রহণ করা হয়েছে। কৃষি কর্তৃপক্ষকে জানানো হবে।"
-                            AppLanguage.HINDI -> "शिकायत सफलतापूर्वक दर्ज कर ली गई है। कृषि विभाग को सूचित किया जाएगा।"
-                            AppLanguage.ENGLISH -> "Complaint submitted successfully. Agriculture authorities will be notified."
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        legacyRepo.submitFraudSeedReport(report)
+                        Toast.makeText(context, L10n.t("fraud_report_submitted_toast", currentLanguage), Toast.LENGTH_LONG).show()
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
-                        val savedMsg = when (currentLanguage) {
-                            AppLanguage.BENGALI -> "অভিযোগ সংরক্ষিত হয়েছে।"
-                            AppLanguage.HINDI -> "शिकायत सहेजी गई।"
-                            AppLanguage.ENGLISH -> "Complaint saved."
-                        }
-                        Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {
                     }
                     showFraudReportDialog = false
                 }
@@ -853,6 +1218,7 @@ fun NurserySeedMarketScreen(
         )
     }
 }
+
 
 @Composable
 fun PlantCategoriesHeader(

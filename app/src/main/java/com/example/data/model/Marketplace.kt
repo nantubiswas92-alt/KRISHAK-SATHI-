@@ -37,6 +37,7 @@ data class BuyerOffer(
     val offeredPricePerUnit: Double = 0.0,
     val counterPricePerUnit: Double? = null,
     val status: String = "PENDING", // PENDING, ACCEPTED, COUNTERED, REJECTED
+    val lastActionByUid: String = "",
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -47,16 +48,19 @@ data class Order(
     @DocumentId val id: String = "",
     val listingId: String = "",
     val farmerId: String = "",
+    val farmerName: String = "",
     val buyerId: String = "",
+    val buyerName: String = "",
     val product: String = "",
     val quantity: Double = 0.0,
     val unit: String = "KG",
     val agreedPricePerUnit: Double = 0.0,
     val totalAmount: Double = 0.0,
-    val status: String = "CONFIRMED", // CONFIRMED, READY_FOR_PICKUP, PICKED_UP, DELIVERED, COMPLETED
+    val status: String = "CONFIRMED", // CONFIRMED, READY_FOR_PICKUP, PICKED_UP, DELIVERED, COMPLETED, DISPUTED
     val paymentMethod: String = "CASH_ON_DELIVERY",
     val pickupPhotoUrl: String = "",
     val weightConfirmedKg: Double = 0.0,
+    val disputeReason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -1,10 +1,22 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,16 +34,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LocalMall
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LocalMall
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -69,12 +82,17 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.session.UserSession
 import com.example.data.local.session.UserSessionManager
 import com.example.data.model.AppLanguage
+import com.example.data.model.ConsultationStatus
 import com.example.data.model.DashboardMode
 import com.example.data.model.MachineryCategory
 import com.example.data.model.MachineryProduct
 import com.example.data.model.MasterCrop
 import com.example.data.model.SchemeCategory
+import com.example.data.notification.NotificationCategory
+import com.example.data.notification.OrderNotificationManager
+import com.example.data.remote.FirestoreRepository
 import com.example.data.remote.NurseryApplicationRepository
+import com.example.data.remote.NurseryProductRepository
 import com.example.data.remote.PartnerRoleRepository
 import com.example.data.remote.configureAppCheck
 import android.widget.Toast
@@ -95,6 +113,8 @@ import com.example.ui.crops.AdminAddMasterCropScreen
 import com.example.ui.crops.CropDetailScreen
 import com.example.ui.crops.MyCropsScreen
 import com.example.ui.expense.ExpenseProfitScreen
+import com.example.ui.expert.AgricultureExpertsScreen
+import com.example.ui.expert.CanonicalExpertTab
 import com.example.ui.expert.ExpertScreen
 import com.example.ui.farmers.LeadingFarmersAdminScreen
 import com.example.ui.farmers.LeadingFarmersScreen
@@ -141,6 +161,10 @@ import com.example.ui.tea.TeaGardenScreen
 import com.example.ui.theme.AgriGreenPrimary
 import com.example.ui.trust.AdminTrustModerationScreen
 import com.example.ui.theme.KrishakSathiTheme
+import com.example.ui.theme.LivingEarthChampagneGold
+import com.example.ui.theme.LivingEarthEmerald
+import com.example.ui.theme.LivingEarthForestGreen
+import com.example.ui.theme.LivingEarthSoftMint
 import com.example.ui.theme.RoyalBorder
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.RoyalGreenCardBg
@@ -149,9 +173,14 @@ import com.example.ui.theme.RoyalGreenSecondaryBg
 import com.example.ui.theme.RoyalSoftGold
 import com.example.ui.theme.RoyalTextPrimary
 import com.example.ui.theme.RoyalTextSecondary
+import com.example.data.remote.ConnectRepository
 import com.example.data.remote.VideoLearningRepository
+import com.example.ui.connect.ConnectHubScreen
+import com.example.ui.events.AgriEventsScreen
 import com.example.ui.video.AdminVideoManagementScreen
 import com.example.ui.video.VideoLearningCentreScreen
+import com.example.data.model.AiExpertReferralDraft
+import com.example.data.weather.AdvisoryDeepLinkTarget
 import com.example.ui.weather.WeatherScreen
 import com.example.util.L10n
 import com.example.util.LanguageManager
@@ -219,25 +248,52 @@ enum class Screen {
     PARTNER_REGISTRATION,
     PARTNER_DASHBOARD,
     VIDEO_LEARNING,
-    ADMIN_VIDEO_LEARNING
+    ADMIN_VIDEO_LEARNING,
+    CONNECT,
+    AGRI_EVENTS,
+    AGRI_EVENTS_ADMIN,
+    EXPERT_ADMIN
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingNotificationTarget = mutableStateOf<Pair<String?, String?>>(null to null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        extractDeepLink(intent)
 
         // Configure App Check before any Compose UI or Firebase operation
         configureAppCheck(this, intent)
 
         setContent {
-            AppMainContent()
+            AppMainContent(
+                deepLinkTarget = pendingNotificationTarget.value,
+                onConsumeDeepLink = { pendingNotificationTarget.value = null to null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractDeepLink(intent)
+    }
+
+    private fun extractDeepLink(intent: Intent?) {
+        val targetRoute = intent?.getStringExtra("target_route")
+        val orderId = intent?.getStringExtra("order_id")
+        if (!targetRoute.isNullOrBlank()) {
+            pendingNotificationTarget.value = targetRoute to orderId
         }
     }
 }
 
 @Composable
-fun AppMainContent() {
+fun AppMainContent(
+    deepLinkTarget: Pair<String?, String?> = null to null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
     val context = LocalContext.current
     val credentialManager = remember { CredentialManager.create(context) }
     val authScope = rememberCoroutineScope()
@@ -390,7 +446,7 @@ fun AppMainContent() {
         }
     }
 
-    KrishakSathiTheme(darkTheme = isDarkTheme) {
+    KrishakSathiTheme(darkTheme = isDarkTheme, language = currentLanguage) {
         if (userSession == null) {
             AuthGateScreen(
                 currentLanguage = currentLanguage,
@@ -433,7 +489,9 @@ fun AppMainContent() {
                     isCloudConnected = UserSessionManager.hasCloudFirebaseSession(context),
                     onRefreshSession = {
                         userSession = UserSessionManager.getSession(context)
-                    }
+                    },
+                    deepLinkTarget = deepLinkTarget,
+                    onConsumeDeepLink = onConsumeDeepLink
                 )
             }
         }
@@ -491,6 +549,10 @@ private fun routeToScreen(route: String): Screen = when (route) {
     HashRoutes.PARTNER_DASHBOARD -> Screen.PARTNER_DASHBOARD
     HashRoutes.VIDEO_LEARNING -> Screen.VIDEO_LEARNING
     HashRoutes.ADMIN_VIDEO_LEARNING -> Screen.ADMIN_VIDEO_LEARNING
+    HashRoutes.CONNECT -> Screen.CONNECT
+    HashRoutes.AGRI_EVENTS -> Screen.AGRI_EVENTS
+    HashRoutes.AGRI_EVENTS_ADMIN -> Screen.AGRI_EVENTS_ADMIN
+    HashRoutes.EXPERT_ADMIN -> Screen.EXPERT_ADMIN
     else -> Screen.HOME
 }
 
@@ -505,10 +567,15 @@ fun FarmerNavHost(
     onLanguageChange: (AppLanguage) -> Unit,
     onSignOut: () -> Unit,
     isCloudConnected: Boolean = true,
-    onRefreshSession: () -> Unit = {}
+    onRefreshSession: () -> Unit = {},
+    deepLinkTarget: Pair<String?, String?> = null to null,
+    onConsumeDeepLink: () -> Unit = {}
 ) {
     val hashRouter = rememberHashRouter(HashRoutes.HOME)
     var currentScreen by remember { mutableStateOf(Screen.HOME) }
+    var marketplaceInitialTab by remember { mutableIntStateOf(0) }
+    var nurseryHubInitialTab by remember { mutableIntStateOf(0) }
+    var nurseryHubOrderId by remember { mutableStateOf<String?>(null) }
     var activeCropDetail by remember { mutableStateOf<MasterCrop?>(null) }
     var activePlantDetailId by remember { mutableStateOf<String?>(null) }
     var activeMachineryDetail by remember { mutableStateOf<MachineryProduct?>(null) }
@@ -523,15 +590,135 @@ fun FarmerNavHost(
     var activeMachineryTab by remember { mutableStateOf(0) }
     var activeAiLessonContext by remember { mutableStateOf<String?>(null) }
     var activeAiPromptSeed by remember { mutableStateOf<String?>(null) }
+    var activeExpertReferral by remember { mutableStateOf<AiExpertReferralDraft?>(null) }
+    var connectInitialTab by remember { mutableIntStateOf(0) }
+    var connectInitialPartnerId by remember { mutableStateOf<String?>(null) }
+    var connectInitialConversationId by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val credentialManager = remember { CredentialManager.create(context) }
     val coroutineScope = rememberCoroutineScope()
     val networkStatus by NetworkConnectivityMonitor.status.collectAsState()
     val nurseryAppRepo = remember { NurseryApplicationRepository(context) }
+    val nurseryProductRepo = remember { NurseryProductRepository(context) }
+    val orderNotifManager = remember { OrderNotificationManager(context) }
     val partnerRoleRepo = remember { PartnerRoleRepository(context) }
+    val connectRepo = remember { ConnectRepository(context) }
+    val firestoreRepo = remember { FirestoreRepository(context) }
     LaunchedEffect(userId, isCloudConnected) {
+        orderNotifManager.ensureChannelCreated()
         if (isCloudConnected) {
-            partnerRoleRepo.observeUserRoleMembership(userId).collect {}
+            launch {
+                var prevRoles = emptySet<com.example.data.model.AppUserRole>()
+                var seeded = false
+                partnerRoleRepo.observeUserRoleMembership(userId).collect { membership ->
+                    val currentRoles = membership.resolvedRoles(includeAdmin = false)
+                    if (!seeded) {
+                        prevRoles = currentRoles
+                        seeded = true
+                    } else if (currentRoles != prevRoles) {
+                        val added = currentRoles - prevRoles
+                        if (added.isNotEmpty()) {
+                            orderNotifManager.showConnectAlert(
+                                dedupId = "roles_${membership.updatedAt?.seconds ?: System.currentTimeMillis()}",
+                                category = NotificationCategory.PARTNER_UPDATES,
+                                targetRoute = HashRoutes.PARTNER_DASHBOARD,
+                                title = "Krishak Sathi Partner Approved",
+                                body = added.joinToString(", ") { it.getLabel(currentLanguage) }
+                            )
+                        }
+                        prevRoles = currentRoles
+                    }
+                }
+            }
+            launch { orderNotifManager.syncFcmTokenForCurrentUser() }
+            launch { nurseryProductRepo.observeLiveOrdersRealtime(userId, UserSessionManager.isAdmin(context)).collect {} }
+            launch { orderNotifManager.observeNotificationsForUser(userId).collect {} }
+            launch {
+                var seeded = false
+                connectRepo.observeUserConversations(userId).collect { convs ->
+                    if (!seeded) {
+                        seeded = true
+                    } else {
+                        convs.filter {
+                            it.lastMessageSenderId.isNotBlank() &&
+                                it.lastMessageSenderId != userId &&
+                                (it.unreadCount[userId] ?: 0) > 0 &&
+                                it.lastMessageText.isNotBlank()
+                        }.forEach { conv ->
+                            orderNotifManager.showConnectAlert(
+                                dedupId = "${conv.id}_${conv.lastMessageAtMillis}",
+                                category = NotificationCategory.CHAT_MESSAGES,
+                                targetRoute = HashRoutes.CONNECT,
+                                title = conv.counterpartyName(userId),
+                                body = conv.lastMessageText
+                            )
+                        }
+                    }
+                }
+            }
+            launch {
+                var seeded = false
+                connectRepo.observeIncomingQuotations(userId).collect { quotes ->
+                    if (!seeded) {
+                        seeded = true
+                    } else {
+                        quotes.filter { it.status == "OPEN" }.forEach { qt ->
+                            orderNotifManager.showConnectAlert(
+                                dedupId = qt.id,
+                                category = NotificationCategory.MACHINERY_INQUIRIES,
+                                targetRoute = HashRoutes.CONNECT,
+                                title = "${qt.requesterName} requested quote",
+                                body = "${qt.itemTitle} • ${qt.requestedQty} ${qt.unit}"
+                            )
+                        }
+                    }
+                }
+            }
+            launch {
+                var seeded = false
+                connectRepo.observeMyConsultations(userId).collect { items ->
+                    if (!seeded) {
+                        seeded = true
+                    } else {
+                        items.filter {
+                            it.status == ConsultationStatus.ANSWERED && it.expertReply.isNotBlank()
+                        }.forEach { cons ->
+                            orderNotifManager.showConnectAlert(
+                                dedupId = "${cons.id}_${cons.updatedAtMillis}",
+                                category = NotificationCategory.EXPERT_REPLIES,
+                                targetRoute = HashRoutes.CONNECT,
+                                title = "${cons.cropName} — Expert Reply",
+                                body = cons.expertReply.take(120)
+                            )
+                        }
+                    }
+                }
+            }
+            launch {
+                var seeded = false
+                firestoreRepo.observeBuyerOffers(userId).collect { offers ->
+                    if (!seeded) {
+                        seeded = true
+                    } else {
+                        offers.filter {
+                            it.lastActionByUid.isNotBlank() && it.lastActionByUid != userId &&
+                                (it.status == "PENDING" || it.status == "COUNTERED")
+                        }.forEach { offer ->
+                            val counterVal = offer.counterPricePerUnit ?: 0.0
+                            val activePrice = if (offer.status == "COUNTERED" && counterVal > 0.0) counterVal else offer.offeredPricePerUnit
+                            val ts = offer.updatedAt?.seconds ?: offer.createdAt?.seconds ?: 0L
+                            val titleParty = offer.buyerName.ifBlank { "Crop Offer" }
+                            orderNotifManager.showConnectAlert(
+                                dedupId = "${offer.id}_${offer.status}_$ts",
+                                category = NotificationCategory.CROP_OFFERS,
+                                targetRoute = HashRoutes.MARKETPLACE,
+                                title = "$titleParty • ${offer.status}",
+                                body = "₹${activePrice.toInt()} per unit" + if (offer.notes.isNotBlank()) " • ${offer.notes.take(60)}" else ""
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
     var selectedPublicNurseryId by remember { mutableStateOf("nurs_sil_01") }
@@ -574,6 +761,68 @@ fun FarmerNavHost(
         }
     }
 
+    fun openConnectHub(tab: Int = 0, partnerId: String? = null, conversationId: String? = null) {
+        connectInitialTab = tab
+        connectInitialPartnerId = partnerId
+        connectInitialConversationId = conversationId
+        navigateToRoute(HashRoutes.CONNECT)
+    }
+
+    fun openConnectChat(
+        otherUserId: String,
+        otherUserName: String,
+        otherRoleLabel: String,
+        contextType: String,
+        contextId: String,
+        contextTitle: String
+    ) {
+        coroutineScope.launch {
+            val myRole = UserSessionManager.getSession(context)?.role ?: "Farmer"
+            connectRepo.startOrGetConversation(
+                otherUserId = otherUserId,
+                otherUserName = otherUserName,
+                otherUserRoleLabel = otherRoleLabel,
+                myName = farmerName,
+                myRoleLabel = myRole,
+                contextType = contextType,
+                contextId = contextId,
+                contextTitle = contextTitle
+            ).onSuccess { convId ->
+                openConnectHub(tab = 1, conversationId = convId)
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Sign in with Google to chat", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    LaunchedEffect(deepLinkTarget) {
+        when (deepLinkTarget.first) {
+            HashRoutes.NURSERY_MARKET -> {
+                nurseryHubInitialTab = 1
+                nurseryHubOrderId = deepLinkTarget.second
+                navigateToRoute(HashRoutes.NURSERY_MARKET)
+                onConsumeDeepLink()
+            }
+            HashRoutes.CONNECT -> {
+                openConnectHub(tab = 1)
+                onConsumeDeepLink()
+            }
+            HashRoutes.MARKETPLACE -> {
+                marketplaceInitialTab = 0
+                navigateToRoute(HashRoutes.MARKETPLACE)
+                onConsumeDeepLink()
+            }
+            HashRoutes.PARTNER_DASHBOARD -> {
+                navigateToRoute(HashRoutes.PARTNER_DASHBOARD)
+                onConsumeDeepLink()
+            }
+            HashRoutes.AGRI_EVENTS -> {
+                navigateToRoute(HashRoutes.AGRI_EVENTS)
+                onConsumeDeepLink()
+            }
+        }
+    }
+
     if (showPostLoginLanguagePrompt) {
         PostLoginLanguageDialog(
             currentLanguage = currentLanguage,
@@ -593,23 +842,23 @@ fun FarmerNavHost(
 
     val showBottomBar = currentScreen in listOf(
         Screen.HOME,
-        Screen.GENERAL_AI,
         Screen.MARKETPLACE,
-        Screen.RESOURCE_LIBRARY,
+        Screen.MY_CROPS,
+        Screen.CONNECT,
         Screen.PROFILE
     )
 
     val navItems = listOf(
         Triple(Screen.HOME, HashRoutes.HOME, Triple(Icons.Filled.Home, Icons.Outlined.Home, L10n.t("home", currentLanguage))) to "nav_item_home",
-        Triple(Screen.RESOURCE_LIBRARY, HashRoutes.RESOURCE_LIBRARY, Triple(Icons.Filled.Explore, Icons.Outlined.Explore, L10n.t("nav_explore", currentLanguage))) to "nav_item_library",
-        Triple(Screen.GENERAL_AI, HashRoutes.AI_ASSISTANT, Triple(Icons.Filled.SmartToy, Icons.Outlined.SmartToy, L10n.t("ai_assistant", currentLanguage))) to "nav_item_ai_assistant",
-        Triple(Screen.MARKETPLACE, HashRoutes.MARKETPLACE, Triple(Icons.Filled.LocalMall, Icons.Outlined.LocalMall, L10n.t("nav_market", currentLanguage))) to "nav_item_sell",
+        Triple(Screen.MARKETPLACE, HashRoutes.MARKETPLACE, Triple(Icons.Filled.Storefront, Icons.Outlined.Storefront, L10n.t("nav_market", currentLanguage))) to "nav_item_sell",
+        Triple(Screen.MY_CROPS, HashRoutes.MY_CROPS, Triple(Icons.Filled.Eco, Icons.Outlined.Eco, L10n.t("nav_my_farm", currentLanguage))) to "nav_item_my_farm",
+        Triple(Screen.CONNECT, HashRoutes.CONNECT, Triple(Icons.Filled.Groups, Icons.Outlined.Groups, L10n.t("nav_connect", currentLanguage))) to "nav_item_connect",
         Triple(Screen.PROFILE, HashRoutes.PROFILE, Triple(Icons.Filled.Person, Icons.Outlined.Person, L10n.t("profile", currentLanguage))) to "nav_item_profile"
     )
-    val navBarContainer = Color(0xFF064E3B)
-    val navEmeraldActive = Color(0xFF15803D)
-    val navGoldHighlight = Color(0xFFD4AF37)
-    val navInactiveNeutral = Color(0xFFC5D8C4)
+    val navBarContainer = LivingEarthForestGreen
+    val navEmeraldActive = LivingEarthEmerald
+    val navGoldHighlight = LivingEarthChampagneGold
+    val navInactiveNeutral = LivingEarthSoftMint.copy(alpha = 0.85f)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -629,7 +878,12 @@ fun FarmerNavHost(
                             val isSelected = currentScreen == screen
                             NavigationBarItem(
                                 selected = isSelected,
-                                onClick = { navigateToRoute(route) },
+                                onClick = {
+                                    if (route == HashRoutes.MARKETPLACE) {
+                                        marketplaceInitialTab = 0
+                                    }
+                                    navigateToRoute(route)
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = if (isSelected) selectedIcon else unselectedIcon,
@@ -684,7 +938,12 @@ fun FarmerNavHost(
                         val isSelected = currentScreen == screen
                         NavigationRailItem(
                             selected = isSelected,
-                            onClick = { navigateToRoute(route) },
+                            onClick = {
+                                if (route == HashRoutes.MARKETPLACE) {
+                                    marketplaceInitialTab = 0
+                                }
+                                navigateToRoute(route)
+                            },
                             icon = {
                                 Icon(
                                     imageVector = if (isSelected) selectedIcon else unselectedIcon,
@@ -715,8 +974,25 @@ fun FarmerNavHost(
                 VerticalDivider(thickness = 1.dp, color = navGoldHighlight.copy(alpha = 0.28f))
             }
 
+            val navMotionEnabled = remember {
+                runCatching {
+                    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+                }.getOrDefault(true)
+            }
             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                when (currentScreen) {
+                AnimatedContent(
+                    targetState = currentScreen,
+                    transitionSpec = {
+                        if (!navMotionEnabled) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 20 }) togetherWith
+                                fadeOut(tween(130))
+                        }
+                    },
+                    label = "main_nav_transition"
+                ) { targetScreen ->
+                when (targetScreen) {
                     Screen.HOME -> {
                         SimpleHomeScreen(
                             farmerName = farmerName,
@@ -730,7 +1006,11 @@ fun FarmerNavHost(
                                     "resource_library" -> navigateToRoute(HashRoutes.RESOURCE_LIBRARY)
                                     "video_learning" -> navigateToRoute(HashRoutes.VIDEO_LEARNING)
                                     "crops" -> navigateToRoute(HashRoutes.MY_CROPS)
-                                    "nursery" -> navigateToRoute(HashRoutes.NURSERY_MARKET)
+                                    "nursery" -> {
+                                        nurseryHubInitialTab = 0
+                                        nurseryHubOrderId = null
+                                        navigateToRoute(HashRoutes.NURSERY_MARKET)
+                                    }
                                     "ai" -> {
                                         selectedCropForCalc = null
                                         activeAiLessonContext = null
@@ -748,17 +1028,29 @@ fun FarmerNavHost(
                                         navigateToRoute(HashRoutes.DOSAGE_CALCULATOR)
                                     }
                                     "irrigation_advice" -> {
-                                        activeMachineryCategoryCode = "IRRIGATION_WATER"
-                                        activeMachineryTab = 0
-                                        navigateToRoute(HashRoutes.MACHINERY_HUB)
+                                        selectedCropForCalc = null
+                                        activeAiLessonContext = null
+                                        activeAiPromptSeed = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "আমার ফসলের জমিতে সঠিক সেচের সময় ও পরিমাণের পরামর্শ দিন।"
+                                            AppLanguage.HINDI -> "मेरी फसल के खेत के लिए सिंचाई के सही समय और पानी की मात्रा की सलाह दें।"
+                                            AppLanguage.ENGLISH -> "Give practical crop-wise irrigation scheduling and water management advice for my farm."
+                                        }
+                                        navigateToRoute(HashRoutes.FARMER_AI)
                                     }
                                     "weather" -> navigateToRoute(HashRoutes.WEATHER)
                                     "market" -> navigateToRoute(HashRoutes.MARKET_PRICE)
-                                    "sell" -> navigateToRoute(HashRoutes.MARKETPLACE)
-                                    "orders" -> navigateToRoute(HashRoutes.MARKETPLACE)
+                                    "sell" -> {
+                                        marketplaceInitialTab = 1
+                                        navigateToRoute(HashRoutes.MARKETPLACE)
+                                    }
+                                    "orders" -> {
+                                        marketplaceInitialTab = 3
+                                        navigateToRoute(HashRoutes.MARKETPLACE)
+                                    }
                                     "calendar" -> navigateToRoute(HashRoutes.MY_CROPS)
                                     "expense" -> navigateToRoute(HashRoutes.EXPENSE_PROFIT)
                                     "expert" -> navigateToRoute(HashRoutes.EXPERT)
+                                    "agri_events" -> navigateToRoute(HashRoutes.AGRI_EVENTS)
                                     "leading_farmers" -> navigateToRoute(HashRoutes.LEADING_FARMERS)
                                     "govt_info" -> navigateToRoute(HashRoutes.GOVT_INFO)
                                     "govt_schemes" -> {
@@ -842,11 +1134,14 @@ fun FarmerNavHost(
                                         navigateToRoute(HashRoutes.MACHINERY_HUB)
                                     }
                                     "machinery_dealers" -> navigateToRoute(HashRoutes.MACHINERY_DEALERS)
+                                    "connect" -> openConnectHub(tab = 0)
                                     else -> navigateToRoute(HashRoutes.HOME)
                                 }
                             },
                             onVoiceClick = {
                                 selectedCropForCalc = null
+                                activeAiLessonContext = null
+                                activeAiPromptSeed = null
                                 navigateToRoute(HashRoutes.FARMER_AI)
                             },
                             onProfileClick = { navigateToRoute(HashRoutes.PROFILE) },
@@ -877,6 +1172,14 @@ fun FarmerNavHost(
                                 } else {
                                     navigateToRoute(HashRoutes.PARTNER_REGISTRATION)
                                 }
+                            },
+                            onOpenConnect = { openConnectHub(tab = 0) },
+                            onOpenAgriEvents = { navigateToRoute(HashRoutes.AGRI_EVENTS) },
+                            onOpenSathiWithPrompt = { promptText ->
+                                selectedCropForCalc = null
+                                activeAiLessonContext = null
+                                activeAiPromptSeed = promptText
+                                navigateToRoute(HashRoutes.FARMER_AI)
                             }
                         )
                     }
@@ -921,7 +1224,11 @@ fun FarmerNavHost(
                             },
                             onOpenPlantKingdom = { navigateToRoute(HashRoutes.PLANT_KINGDOM) },
                             onOpenNurseryDirectory = { navigateToRoute(HashRoutes.NURSERY_DIRECTORY) },
-                            onOpenNurseryMap = { navigateToRoute(HashRoutes.NURSERY_MAP) }
+                            onOpenNurseryMap = { navigateToRoute(HashRoutes.NURSERY_MAP) },
+                            onOpenSellerDashboard = { navigateToRoute(HashRoutes.SELLER_DASHBOARD) },
+                            onOpenConnectChat = ::openConnectChat,
+                            initialTab = nurseryHubInitialTab,
+                            initialOrderId = nurseryHubOrderId
                         )
                     }
                     Screen.ADD_CROP -> {
@@ -968,6 +1275,10 @@ fun FarmerNavHost(
                             },
                             userId = userId,
                             onOpenExperts = { navigateToRoute(HashRoutes.EXPERT) },
+                            onReferToExperts = { draft ->
+                                activeExpertReferral = draft
+                                navigateToRoute(HashRoutes.EXPERT)
+                            },
                             initialExtraContext = activeAiLessonContext,
                             initialPromptSeed = activeAiPromptSeed
                         )
@@ -988,7 +1299,11 @@ fun FarmerNavHost(
                             },
                             userId = userId,
                             initialCropId = selectedCropForCalc,
-                            onOpenExperts = { navigateToRoute(HashRoutes.EXPERT) }
+                            onOpenExperts = { navigateToRoute(HashRoutes.EXPERT) },
+                            onReferToExperts = { draft ->
+                                activeExpertReferral = draft
+                                navigateToRoute(HashRoutes.EXPERT)
+                            }
                         )
                     }
                     Screen.TEA_GARDEN -> {
@@ -1024,7 +1339,33 @@ fun FarmerNavHost(
                     Screen.WEATHER -> {
                         WeatherScreen(
                             currentLanguage = currentLanguage,
-                            onBack = { handleBack(HashRoutes.HOME) }
+                            onBack = { handleBack(HashRoutes.HOME) },
+                            userId = userId,
+                            onNavigateTarget = { target, cropName ->
+                                if (!cropName.isNullOrBlank()) {
+                                    selectedCropForCalc = cropName
+                                }
+                                when (target) {
+                                    AdvisoryDeepLinkTarget.DOSAGE_CALCULATOR -> navigateToRoute(HashRoutes.DOSAGE_CALCULATOR)
+                                    AdvisoryDeepLinkTarget.PLANT_PROBLEM -> navigateToRoute(HashRoutes.PLANT_PROBLEM)
+                                    AdvisoryDeepLinkTarget.NURSERY_MARKET -> navigateToRoute(HashRoutes.NURSERY_MARKET)
+                                    AdvisoryDeepLinkTarget.MACHINERY_HUB -> {
+                                        activeMachineryCategoryCode = null
+                                        activeMachineryTab = 0
+                                        navigateToRoute(HashRoutes.MACHINERY_HUB)
+                                    }
+                                    AdvisoryDeepLinkTarget.EXPERTS -> navigateToRoute(HashRoutes.EXPERT)
+                                    AdvisoryDeepLinkTarget.FARMER_AI -> {
+                                        activeAiPromptSeed = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "আমার খামারের বর্তমান আবহাওয়া অনুযায়ী ${cropName ?: "ফসলের"} সেচ, স্প্রে ও সুরক্ষার পরামর্শ দিন।"
+                                            AppLanguage.HINDI -> "मेरे खेत के ताज़ा मौसम के अनुसार ${cropName ?: "फसल"} की सिंचाई, छिड़काव और सुरक्षा सलाह दें।"
+                                            AppLanguage.ENGLISH -> "Based on my farm's current weather forecast, advise on irrigation, spraying, and protection for ${cropName ?: "my crop"}."
+                                        }
+                                        navigateToRoute(HashRoutes.FARMER_AI)
+                                    }
+                                    AdvisoryDeepLinkTarget.NONE -> Unit
+                                }
+                            }
                         )
                     }
                     Screen.MARKET_PRICE -> {
@@ -1040,7 +1381,19 @@ fun FarmerNavHost(
                             farmerName = farmerName,
                             onBack = { handleBack(HashRoutes.HOME) },
                             onSellClick = { navigateToRoute(HashRoutes.SELL_PRODUCE) },
-                            onOpenMachineryHub = { navigateToRoute(HashRoutes.MACHINERY_HUB) }
+                            onOpenMachineryHub = { navigateToRoute(HashRoutes.MACHINERY_HUB) },
+                            onOpenNurseryHubCart = {
+                                nurseryHubInitialTab = 0
+                                nurseryHubOrderId = null
+                                navigateToRoute(HashRoutes.NURSERY_MARKET)
+                            },
+                            onOpenNurseryOrdersTracking = {
+                                nurseryHubInitialTab = 1
+                                nurseryHubOrderId = null
+                                navigateToRoute(HashRoutes.NURSERY_MARKET)
+                            },
+                            onOpenConnectChat = ::openConnectChat,
+                            initialTab = marketplaceInitialTab
                         )
                     }
                     Screen.SELL_PRODUCE -> {
@@ -1064,7 +1417,10 @@ fun FarmerNavHost(
                             userId = userId,
                             farmerName = farmerName,
                             onBack = { handleBack(HashRoutes.HOME) },
-                            onOpenAdminConfig = { navigateToRoute(HashRoutes.ADMIN_CONFIG) }
+                            onOpenAdminConfig = { navigateToRoute(HashRoutes.ADMIN_CONFIG) },
+                            onOpenPartnerRegistration = { navigateToRoute(HashRoutes.PARTNER_REGISTRATION) },
+                            initialReferralDraft = activeExpertReferral,
+                            onConsumeReferralDraft = { activeExpertReferral = null }
                         )
                     }
                     Screen.PROFILE -> {
@@ -1098,7 +1454,30 @@ fun FarmerNavHost(
                                 } else {
                                     navigateToRoute(HashRoutes.PARTNER_REGISTRATION)
                                 }
-                            }
+                            },
+                            onOpenGovernmentServices = {
+                                activeSchemeCategory = null
+                                activeSchemeQuery = ""
+                                navigateToRoute(HashRoutes.GOVT_SCHEMES)
+                            },
+                            onOpenGovtInfo = { navigateToRoute(HashRoutes.GOVT_INFO) },
+                            onOpenMarketplace = { navigateToRoute(HashRoutes.MARKETPLACE) },
+                            onOpenSellProduce = { navigateToRoute(HashRoutes.SELL_PRODUCE) },
+                            onOpenMachineryHub = {
+                                activeMachineryCategoryCode = null
+                                activeMachineryTab = 0
+                                navigateToRoute(HashRoutes.MACHINERY_HUB)
+                            },
+                            onOpenNurseryMarket = {
+                                nurseryHubInitialTab = 1
+                                nurseryHubOrderId = null
+                                navigateToRoute(HashRoutes.NURSERY_MARKET)
+                            },
+                            onOpenVideoLearning = { navigateToRoute(HashRoutes.VIDEO_LEARNING) },
+                            onOpenExperts = { navigateToRoute(HashRoutes.EXPERT) },
+                            onOpenAboutUs = { navigateToRoute(HashRoutes.ABOUT_US) },
+                            onOpenConnect = { openConnectHub(tab = 0) },
+                            onOpenAgriEvents = { navigateToRoute(HashRoutes.AGRI_EVENTS) }
                         )
                     }
                     Screen.GOVERNMENT_INFO -> {
@@ -1144,7 +1523,9 @@ fun FarmerNavHost(
                                 onNavigateBannerAdmin = { navigateToRoute(HashRoutes.ADMIN_BANNERS) },
                                 onNavigateMachineryAdmin = { navigateToRoute(HashRoutes.ADMIN_MACHINERY) },
                                 onNavigateTrustModeration = { navigateToRoute(HashRoutes.ADMIN_TRUST_MODERATION) },
-                                onNavigateVideoAdmin = { navigateToRoute(HashRoutes.ADMIN_VIDEO_LEARNING) }
+                                onNavigateVideoAdmin = { navigateToRoute(HashRoutes.ADMIN_VIDEO_LEARNING) },
+                                onNavigateEventsAdmin = { navigateToRoute(HashRoutes.AGRI_EVENTS_ADMIN) },
+                                onNavigateExpertAdmin = { navigateToRoute(HashRoutes.EXPERT_ADMIN) }
                             )
                         } else {
                             LaunchedEffect(Unit) {
@@ -1251,7 +1632,8 @@ fun FarmerNavHost(
                             userId = userId,
                             onBack = { handleBack(HashRoutes.HOME) },
                             initialCategory = activeSchemeCategory,
-                            initialSearchQuery = activeSchemeQuery
+                            initialSearchQuery = activeSchemeQuery,
+                            onOpenGovtInfo = { navigateToRoute(HashRoutes.GOVT_INFO) }
                         )
                     }
                     Screen.DISCOVERY_HUB -> {
@@ -1316,6 +1698,7 @@ fun FarmerNavHost(
                                 selectedCropForCalc = null
                                 navigateToRoute(HashRoutes.FARMER_AI)
                             },
+                            onOpenConnectChat = ::openConnectChat,
                             initialCategoryCode = activeMachineryCategoryCode,
                             initialTabIndex = activeMachineryTab
                         )
@@ -1329,6 +1712,7 @@ fun FarmerNavHost(
                                 userId = userId,
                                 farmerName = farmerName,
                                 onOpenDealers = { navigateToRoute(HashRoutes.MACHINERY_DEALERS) },
+                                onOpenConnectChat = ::openConnectChat,
                                 onBack = { handleBack(HashRoutes.MACHINERY_HUB) }
                             )
                         } else {
@@ -1441,7 +1825,14 @@ fun FarmerNavHost(
                                 activeMachineryCategoryCode = null
                                 activeMachineryTab = 2
                                 navigateToRoute(HashRoutes.MACHINERY_HUB)
-                            }
+                            },
+                            onOpenDeliveryPartnerMode = {
+                                nurseryHubInitialTab = 3
+                                nurseryHubOrderId = null
+                                navigateToRoute(HashRoutes.NURSERY_MARKET)
+                            },
+                            onOpenExpertDesk = { openConnectHub(tab = 2) },
+                            onOpenConnectHub = { openConnectHub(tab = 0) }
                         )
                     }
                     Screen.VIDEO_LEARNING -> {
@@ -1483,6 +1874,60 @@ fun FarmerNavHost(
                             }
                         }
                     }
+                    Screen.CONNECT -> {
+                        ConnectHubScreen(
+                            currentUserId = userId,
+                            currentUserName = farmerName,
+                            currentLanguage = currentLanguage,
+                            initialTab = connectInitialTab,
+                            initialPartnerId = connectInitialPartnerId,
+                            initialConversationId = connectInitialConversationId,
+                            partnerRepo = partnerRoleRepo,
+                            connectRepoOverride = connectRepo,
+                            onOpenPartnerRegistration = { navigateToRoute(HashRoutes.PARTNER_REGISTRATION) },
+                            onBack = { handleBack(HashRoutes.HOME) }
+                        )
+                    }
+                    Screen.AGRI_EVENTS -> {
+                        AgriEventsScreen(
+                            language = currentLanguage,
+                            initialTab = 0,
+                            onBack = { handleBack(HashRoutes.HOME) }
+                        )
+                    }
+                    Screen.AGRI_EVENTS_ADMIN -> {
+                        if (UserSessionManager.isAdmin(context)) {
+                            AgriEventsScreen(
+                                language = currentLanguage,
+                                initialTab = 7,
+                                onBack = { handleBack(HashRoutes.ADMIN_CONFIG) }
+                            )
+                        } else {
+                            LaunchedEffect(Unit) {
+                                Toast.makeText(context, "Admin sign-in required.", Toast.LENGTH_SHORT).show()
+                                handleBack(HashRoutes.HOME)
+                            }
+                        }
+                    }
+                    Screen.EXPERT_ADMIN -> {
+                        if (UserSessionManager.isAdmin(context)) {
+                            AgricultureExpertsScreen(
+                                currentLanguage = currentLanguage,
+                                userId = userId,
+                                farmerName = farmerName,
+                                onBack = { handleBack(HashRoutes.ADMIN_CONFIG) },
+                                onOpenAdminConfig = { navigateToRoute(HashRoutes.ADMIN_CONFIG) },
+                                onOpenPartnerRegistration = { navigateToRoute(HashRoutes.PARTNER_REGISTRATION) },
+                                initialTab = CanonicalExpertTab.ADMIN_VERIFY
+                            )
+                        } else {
+                            LaunchedEffect(Unit) {
+                                Toast.makeText(context, "Admin sign-in required.", Toast.LENGTH_SHORT).show()
+                                handleBack(HashRoutes.HOME)
+                            }
+                        }
+                    }
+                }
                 }
             }
         }

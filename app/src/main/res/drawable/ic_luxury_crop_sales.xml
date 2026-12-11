@@ -1,0 +1,38 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Wheat/Paddy stalks -->
+    <path
+        android:pathData="M16,27V8"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeColor="#D6B85D"/>
+    <path android:pathData="M16,9c-2.8,-0.2 -4.5,-2 -4.5,-4.4c2.4,0.2 4.3,1.8 4.5,4.4z" android:fillColor="#F0D887"/>
+    <path android:pathData="M16,9c2.8,-0.2 4.5,-2 4.5,-4.4c-2.4,0.2 -4.3,1.8 -4.5,4.4z" android:fillColor="#D6B85D"/>
+    <path android:pathData="M16,14c-3.3,-0.3 -5.3,-2.3 -5.3,-5c2.9,0.2 5,2 5.3,5z" android:fillColor="#E3C46C"/>
+    <path android:pathData="M16,14c3.3,-0.3 5.3,-2.3 5.3,-5c-2.9,0.2 -5,2 -5.3,5z" android:fillColor="#B8933B"/>
+    <path android:pathData="M16,19c-3.5,-0.3 -5.5,-2.3 -5.5,-5c3,0.2 5.2,2 5.5,5z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="10" android:startY="14" android:endX="16" android:endY="19" android:type="linear">
+                <item android:color="#39916B" android:offset="0.0"/>
+                <item android:color="#1E523D" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M16,19c3.5,-0.3 5.5,-2.3 5.5,-5c-3,0.2 -5.2,2 -5.5,5z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="16" android:startY="14" android:endX="22" android:endY="19" android:type="linear">
+                <item android:color="#2E7A59" android:offset="0.0"/>
+                <item android:color="#133829" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Produce crate base -->
+    <path android:pathData="M8,22h16v5.5a1.5,1.5 0,0 1,-1.5 1.5H9.5A1.5,1.5 0,0 1,8 27.5z"
+        android:fillColor="#183F30"
+        android:strokeWidth="1.2"
+        android:strokeColor="#D6B85D"/>
+</vector>

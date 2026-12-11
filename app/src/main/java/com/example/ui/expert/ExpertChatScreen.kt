@@ -69,6 +69,7 @@ import coil.compose.AsyncImage
 import com.example.data.datasource.ExpertTranslations
 import com.example.data.local.entity.ConsultationMessageEntity
 import com.example.data.local.entity.ExpertEntity
+import com.example.data.local.entity.ExpertVerificationTier
 import com.example.data.model.AppLanguage
 import com.example.data.repository.ExpertRepository
 import com.example.ui.theme.AgriGreenPrimary
@@ -159,19 +160,12 @@ fun ExpertChatScreen(
                 repository.sendMessage(farmerMsg)
                 textInput = ""
                 selectedImageUri = null
-
-                delay(1500)
-                val replyText = generateExpertAdvice(expert, text, currentLanguage)
-                val expertReply = ConsultationMessageEntity(
-                    id = UUID.randomUUID().toString(),
-                    expertId = expert.id,
-                    farmerId = farmerId,
-                    senderRole = "EXPERT",
-                    senderName = expertDisplayName,
-                    messageText = replyText,
-                    timestamp = System.currentTimeMillis()
-                )
-                repository.sendMessage(expertReply)
+                val note = when (currentLanguage) {
+                    AppLanguage.BENGALI -> "বার্তা সংরক্ষিত হয়েছে। যাচাইকৃত কৃষি বিশেষজ্ঞ সক্রিয় সময়ে উত্তর দেবেন।"
+                    AppLanguage.HINDI -> "संदेश सहेजा गया है। सत्यापित कृषि विशेषज्ञ सक्रिय समय में उत्तर देंगे।"
+                    AppLanguage.ENGLISH -> "Message saved. Verified specialists reply during active consultation hours."
+                }
+                Toast.makeText(context, note, Toast.LENGTH_SHORT).show()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -230,13 +224,15 @@ fun ExpertChatScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Verified",
-                                tint = com.example.ui.theme.RoyalGold,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            if (expert.isVerified && expert.verificationTier == ExpertVerificationTier.VERIFIED_PLATFORM_EXPERT) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Verified",
+                                    tint = com.example.ui.theme.RoyalGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                         Text(
                             text = "$expertDisplayDesignation • $expertDisplayInstitution",
@@ -568,67 +564,6 @@ fun ExpertChatScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * Intelligent localized response generator tailored to specialist field
- */
-private fun generateExpertAdvice(expert: ExpertEntity, query: String, lang: AppLanguage): String {
-    val q = query.lowercase()
-    return when {
-        q.contains("আলু") || q.contains("নাবী ধসা") || q.contains("ব্লাইট") ||
-            q.contains("आलू") || q.contains("झुलसा") || q.contains("potato") || q.contains("blight") -> {
-            when (lang) {
-                AppLanguage.BENGALI -> "নমস্কার। আপনার আলুর সমস্যা পর্যালোচনা করেছি। নাবী ধসা (Late Blight) হলে জমিতে আর্দ্রতা কম রাখুন এবং প্রতি লিটার পানিতে সাইমোক্সানিল ৮% + ম্যানকোজেব ৬৪% (Cymoxanil + Mancozeb) ২.৫ গ্রাম অথবা মেটালাক্সিল ৮% + ম্যানকোজেব ৬৪% মিশিয়ে রোদ ওঠার পর স্প্রে করুন। জমিতে পানি জমতে দেবেন না।"
-                AppLanguage.HINDI -> "नमस्कार। आलू में पछेती झुलसा (Late Blight) से बचाव हेतु खेत में जलभराव न होने दें और साइमोक्सानिल 8% + मैंकोजेब 64% (Cymoxanil + Mancozeb) 2.5 ग्राम प्रति लीटर पानी में मिलाकर साफ मौसम में छिड़काव करें।"
-                AppLanguage.ENGLISH -> "Hello. Based on your potato symptoms, prevent waterlogging and spray Cymoxanil 8% + Mancozeb 64% at 2.5 g/litre (or Metalaxyl 8% + Mancozeb 64%) during clear sunshine to control Late Blight."
-            }
-        }
-        q.contains("ধান") || q.contains("ব্লাস্ট") || q.contains("মাজরা") ||
-            q.contains("धान") || q.contains("तना छेदक") || q.contains("paddy") || q.contains("rice") || q.contains("blast") -> {
-            when (lang) {
-                AppLanguage.BENGALI -> "ধানে মাজরা পোকা বা ব্লাস্টের জন্য: যদি পাতার আগা মরে বা সাদা শিস দেখা যায়, ক্লোরান্ট্রানিলিপ্রোল ১৮.৫% এসসি (Chlorantraniliprole) ০.৩ মিলি/লিটার অথবা ফ্লুবেনডিয়ামাইড প্রয়োগ করুন। ব্লাস্ট হলে ট্রাইসাইক্লাজোল ৭৫% ডব্লিউপি ০.৬ গ্রাম/লিটার স্প্রে করা প্রয়োজন।"
-                AppLanguage.HINDI -> "धान में तना छेदक या ब्लास्ट के लिए: यदि सफेद बाली दिखे तो क्लोरेंट्रानिलिप्रोल 18.5% SC 0.3 मिली/लीटर पानी में स्प्रे करें। ब्लास्ट रोग होने पर ट्राइसाइक्लाज़ोल 75% WP 0.6 ग्राम/लीटर का छिड़काव करें।"
-                AppLanguage.ENGLISH -> "For paddy Stem Borer (dead-heart/white-ear), apply Chlorantraniliprole 18.5% SC at 0.3 ml/litre. For Rice Blast lesions, spray Tricyclazole 75% WP at 0.6 g/litre of water."
-            }
-        }
-        q.contains("চা") || q.contains("মাকড়") || q.contains("পোকা") ||
-            q.contains("चाय") || q.contains("कीट") || q.contains("tea") || q.contains("pest") || q.contains("mite") -> {
-            when (lang) {
-                AppLanguage.BENGALI -> "চা বাগানের ক্ষেত্রে: লাল মাকড় বা টি মসকুইটো বাগের লক্ষণ থাকলে এজাডিরাকটিন (নিম তেল ১০,০০০ পিপিএম) ২ মিলি/লিটার বা সালফার ৮০% ডব্লিউপি ২ গ্রাম/লিটার সকালে স্প্রে করুন। প্রুনিং ক্যালেন্ডার কঠোরভাবে মেনে চলুন।"
-                AppLanguage.HINDI -> "चाय बागान व कीट नियंत्रण हेतु: लाल मकड़ी या मच्छर बग के लक्षण दिखने पर सुबह के समय एज़ाडिरेक्टिन (नीम तेल 10,000 PPM) 2 मिली/लीटर या सल्फर 80% WP 2 ग्राम/लीटर पानी में छिड़कें।"
-                AppLanguage.ENGLISH -> "For Tea Mosquito Bug or Red Spider Mites, spray Azadirachtin (Neem Oil 10,000 PPM) at 2 ml/litre or Sulphur 80% WP at 2 g/litre in the morning while maintaining proper pruning intervals."
-            }
-        }
-        q.contains("পাতা হলুদ") || q.contains("पीले") || q.contains("yellow") -> {
-            when (lang) {
-                AppLanguage.BENGALI -> "পাতা হলুদ হওয়ার দুটি প্রধান কারণ থাকে—নাইট্রোজেনের অভাব অথবা অতিরিক্ত পানি বা শিকড় পচা। শিকড় পরীক্ষা করে দেখুন। যদি শিকড় ভালো থাকে, তবে ১৯:১৯:১৯ এনপিকে ৫ গ্রাম/লিটার এবং চিলেটেড জিঙ্ক ১ গ্রাম/লিটার স্প্রে করুন।"
-                AppLanguage.HINDI -> "पत्ते पीले पड़ने के दो मुख्य कारण हैं—नाइट्रोजन/सूक्ष्म पोषक तत्व की कमी या जलभराव से जड़ सड़न। यदि जड़ें स्वस्थ हैं तो NPK 19:19:19 (5 ग्राम/लीटर) व चेलेटेड जिंक (1 ग्राम/लीटर) का छिड़काव करें।"
-                AppLanguage.ENGLISH -> "Yellowing leaves usually indicate Nitrogen/micronutrient deficiency or root waterlogging. Inspect roots first; if healthy, apply a foliar spray of NPK 19:19:19 (5 g/litre) + Chelated Zinc (1 g/litre)."
-            }
-        }
-        q.contains("পচে") || q.contains("গোড়া পচা") || q.contains("ড্যাম্পিং") ||
-            q.contains("सड़") || q.contains("rot") || q.contains("tuber") -> {
-            when (lang) {
-                AppLanguage.BENGALI -> "গোড়া পচা রোগে ট্রাইকোডার্মা ভিরিডি ৫ গ্রাম/কেজি জৈব সারের সাথে মিশিয়ে গাছের গোড়ায় দিন অথবা কপার অক্সিক্লোরাইড ৫০% ডব্লিউপি ৩ গ্রাম/লিটার পানি দিয়ে গোড়া ভিজিয়ে দিন।"
-                AppLanguage.HINDI -> "जड़ या फल सड़न के लिए जैविक खाद के साथ ट्राइकोडर्मा विरिडी (5 ग्राम/किलो) जड़ों के पास डालें अथवा कॉपर ऑक्सीक्लोराइड 50% WP 3 ग्राम/लीटर पानी से जड़ क्षेत्र में सिंचाई (drenching) करें।"
-                AppLanguage.ENGLISH -> "For root or fruit rot, enrich the root zone with Trichoderma viride (5 g/kg compost) or drench the soil around affected stems with Copper Oxychloride 50% WP at 3 g/litre."
-            }
-        }
-        q.contains("গরু") || q.contains("ছাগল") || q.contains("পশু") ||
-            q.contains("पशु") || q.contains("गाय") || q.contains("cattle") || q.contains("goat") -> {
-            when (lang) {
-                AppLanguage.BENGALI -> "পশুর ক্ষেত্রে জ্বর বা পাতলা পায়খানা হলে দ্রুত তাজা পানির সাথে ওআরএস দিন এবং কোনো অ্যান্টিবায়োটিক দেওয়ার পূর্বে স্থানীয় প্রাণিসম্পদ কর্মকর্তার নির্দেশ নিন।"
-                AppLanguage.HINDI -> "पशुओं में बुखार या दस्त होने पर तुरंत स्वच्छ पानी के साथ ORS घोल दें और किसी भी एंटीबायोटिक से पहले स्थानीय पशु चिकित्सक की सलाह अवश्य लें।"
-                AppLanguage.ENGLISH -> "For livestock fever or diarrhea, provide clean drinking water with ORS immediately and consult your local veterinary officer before administering any antibiotics."
-            }
-        }
-        else -> when (lang) {
-            AppLanguage.BENGALI -> "ধন্যবাদ প্রশ্নটির জন্য। আপনার দেওয়া তথ্য আমরা নথিভুক্ত করেছি। লক্ষণ অনুযায়ী প্রথমত আক্রান্ত পাতা বা অংশ আলাদা করে সরিয়ে ফেলুন, জমি পরিষ্কার রাখুন এবং পরিষ্কার পানিতে অনুমোদিত বালাইনাশক স্প্রে করুন। প্রয়োজনে অডিও বা ভিডিও কলে বিস্তারিত দেখান।"
-            AppLanguage.HINDI -> "आपके प्रश्न के लिए धन्यवाद। हमने विवरण दर्ज कर लिया है। सबसे पहले संक्रमित पत्तियों को हटा दें, खेत साफ़ रखें और स्वच्छ पानी में अनुमोदित जैव/फसल सुरक्षा दवा का छिड़काव करें। अधिक सहायता के लिए ऑडियो या वीडियो कॉल करें।"
-            AppLanguage.ENGLISH -> "Thank you for sharing the details. We recommend removing severely infected leaves first, ensuring proper drainage, and spraying approved bio/crop-protection inputs in clean water. Use Audio or Video Call above for a live visual inspection."
         }
     }
 }

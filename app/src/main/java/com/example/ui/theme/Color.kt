@@ -27,6 +27,13 @@ val RoyalGoldLuxury = Color(0xFFD4AF37)        // Metallic Gold Highlight
 val RoyalNaturalWhite = Color(0xFFFAFAF5)      // Warm Ivory Surface
 val RoyalLightGreenTint = Color(0xFFE9F5E5)    // Soft Leaf Tint Surface
 
+// Luxury Profile & Unified Govt Hub Theme Tokens
+val RoyalProfileBg = Color(0xFF102D23)         // Dark Royal Emerald Green
+val RoyalProfileSurface = Color(0xFF183F30)    // Deep Forest Green Surface
+val RoyalChampagneGold = Color(0xFFD6B85D)     // Champagne Gold Accent
+val RoyalWarmWhite = Color(0xFFFAFAF5)         // Warm White Typography
+val RoyalThinDivider = Color(0x33D6B85D)       // Subtle Champagne Gold Separator
+
 // High-Contrast Midnight Emerald Variant (Optional Theme Toggle)
 val RoyalMidnightBg = Color(0xFF031B13)
 val RoyalMidnightSecondary = Color(0xFF06291D)
@@ -66,6 +73,25 @@ val EarthTrustBadgeBg = Color(0xFFE3F5EC)
 val EarthTrustBadgeText = Color(0xFF0A5F3E)
 val EarthWarnSurface = Color(0xFFFFF8E6)
 val EarthWarnInk = Color(0xFF7A4B00)
+
+// =============================================================================
+// KRISHAK SATHI — LIVING EARTH DESIGN SYSTEM PALETTE
+// =============================================================================
+val LivingEarthForestGreen = Color(0xFF103D2B)
+val LivingEarthEmerald = Color(0xFF146B45)
+val LivingEarthLeafGreen = Color(0xFF55A66A)
+val LivingEarthChampagneGold = Color(0xFFD6B56D)
+val LivingEarthWarmIvory = Color(0xFFF8F6EE)
+val LivingEarthSoftMint = Color(0xFFE9F4EB)
+val LivingEarthDarkText = Color(0xFF193229)
+val LivingEarthPureWhite = Color(0xFFFFFFFF)
+val LivingEarthMutedInk = Color(0xFF476357)
+val LivingEarthWarmBorder = Color(0xFFD2E2D7)
+val LivingEarthWarmSurfaceTint = Color(0xFFF2EFE2)
+val LivingEarthAmberBg = Color(0xFFFFF6DF)
+val LivingEarthAmberInk = Color(0xFF7A4B00)
+val LivingEarthAlertBg = Color(0xFFFDECEC)
+val LivingEarthAlertInk = Color(0xFF991B1B)
 
 // Compatibility & Semantic Brand Aliases
 val AgriForestGreen = RoyalGreenSecondaryBg

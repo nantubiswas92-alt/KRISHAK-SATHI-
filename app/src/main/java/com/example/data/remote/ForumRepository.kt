@@ -218,149 +218,23 @@ class ForumRepository(
     private fun loadFromPrefs() {
         val rawPosts = prefs.getString("posts_json", null)
         if (!rawPosts.isNullOrBlank()) {
-            _localPosts.value = parsePostsJson(rawPosts)
+            val realPosts = parsePostsJson(rawPosts).filterNot { it.id.startsWith("starter_") }
+            _localPosts.value = sortPosts(realPosts)
+            if (realPosts.size != parsePostsJson(rawPosts).size) {
+                savePostsLocal(realPosts)
+            }
         } else {
-            val now = System.currentTimeMillis()
-            val seeds = listOf(
-                ForumPost(
-                    id = "starter_post_tomato_blight",
-                    authorId = "starter_farmer_ramesh",
-                    authorName = "রামেশ মণ্ডল / Ramesh Mandal",
-                    authorRole = "FARMER",
-                    title = ForumStarterTranslations.getLocalizedTitle(ForumPost(id = "starter_post_tomato_blight"), AppLanguage.ENGLISH),
-                    content = ForumStarterTranslations.getLocalizedContent(ForumPost(id = "starter_post_tomato_blight"), AppLanguage.ENGLISH),
-                    topic = ForumTopic.PEST_DISEASE.code,
-                    cropId = "tomato",
-                    cropName = "Tomato",
-                    likesCount = 14L,
-                    commentsCount = 2L,
-                    reportCount = 0L,
-                    moderationStatus = ForumModerationStatus.APPROVED.code,
-                    pinned = false,
-                    createdAt = toTimestamp(now - 3600_000L * 4),
-                    updatedAt = toTimestamp(now - 3600_000L * 4)
-                ),
-                ForumPost(
-                    id = "starter_post_tea_mite",
-                    authorId = "starter_expert_ananya",
-                    authorName = "ডঃ অনন্যা সেন / Dr. Ananya Sen",
-                    authorRole = "EXPERT",
-                    title = ForumStarterTranslations.getLocalizedTitle(ForumPost(id = "starter_post_tea_mite"), AppLanguage.ENGLISH),
-                    content = ForumStarterTranslations.getLocalizedContent(ForumPost(id = "starter_post_tea_mite"), AppLanguage.ENGLISH),
-                    topic = ForumTopic.CROP_CARE.code,
-                    cropId = "tea",
-                    cropName = "Tea",
-                    likesCount = 28L,
-                    commentsCount = 1L,
-                    reportCount = 0L,
-                    moderationStatus = ForumModerationStatus.APPROVED.code,
-                    pinned = true,
-                    createdAt = toTimestamp(now - 3600_000L * 18),
-                    updatedAt = toTimestamp(now - 3600_000L * 18)
-                ),
-                ForumPost(
-                    id = "starter_post_paddy_water",
-                    authorId = "starter_farmer_bikash",
-                    authorName = "বিকাশ রায় / Bikash Roy",
-                    authorRole = "FARMER",
-                    title = ForumStarterTranslations.getLocalizedTitle(ForumPost(id = "starter_post_paddy_water"), AppLanguage.ENGLISH),
-                    content = ForumStarterTranslations.getLocalizedContent(ForumPost(id = "starter_post_paddy_water"), AppLanguage.ENGLISH),
-                    topic = ForumTopic.IRRIGATION_SOIL.code,
-                    cropId = "rice_paddy",
-                    cropName = "Rice / Paddy",
-                    likesCount = 21L,
-                    commentsCount = 0L,
-                    reportCount = 0L,
-                    moderationStatus = ForumModerationStatus.APPROVED.code,
-                    pinned = false,
-                    createdAt = toTimestamp(now - 86400_000L * 1),
-                    updatedAt = toTimestamp(now - 86400_000L * 1)
-                ),
-                ForumPost(
-                    id = "starter_post_mustard_aphid",
-                    authorId = "starter_farmer_tapas",
-                    authorName = "তাপস দাস / Tapas Das",
-                    authorRole = "FARMER",
-                    title = ForumStarterTranslations.getLocalizedTitle(ForumPost(id = "starter_post_mustard_aphid"), AppLanguage.ENGLISH),
-                    content = ForumStarterTranslations.getLocalizedContent(ForumPost(id = "starter_post_mustard_aphid"), AppLanguage.ENGLISH),
-                    topic = ForumTopic.TIPS_SUCCESS.code,
-                    cropId = "mustard",
-                    cropName = "Mustard",
-                    likesCount = 11L,
-                    commentsCount = 0L,
-                    reportCount = 0L,
-                    moderationStatus = ForumModerationStatus.APPROVED.code,
-                    pinned = false,
-                    createdAt = toTimestamp(now - 86400_000L * 2),
-                    updatedAt = toTimestamp(now - 86400_000L * 2)
-                ),
-                ForumPost(
-                    id = "starter_post_mango_nursery",
-                    authorId = "starter_nursery_rabin",
-                    authorName = "উত্তরবঙ্গ গ্রিন নার্সারি / North Bengal Green Nursery",
-                    authorRole = "NURSERY_OWNER",
-                    title = ForumStarterTranslations.getLocalizedTitle(ForumPost(id = "starter_post_mango_nursery"), AppLanguage.ENGLISH),
-                    content = ForumStarterTranslations.getLocalizedContent(ForumPost(id = "starter_post_mango_nursery"), AppLanguage.ENGLISH),
-                    topic = ForumTopic.SEEDS_NURSERY.code,
-                    cropId = "mango",
-                    cropName = "Mango",
-                    likesCount = 19L,
-                    commentsCount = 0L,
-                    reportCount = 0L,
-                    moderationStatus = ForumModerationStatus.APPROVED.code,
-                    pinned = false,
-                    createdAt = toTimestamp(now - 86400_000L * 3),
-                    updatedAt = toTimestamp(now - 86400_000L * 3)
-                )
-            )
-            savePostsLocal(seeds)
+            _localPosts.value = emptyList()
         }
 
         val rawComments = prefs.getString("comments_json", null)
         if (!rawComments.isNullOrBlank()) {
-            _localCommentsByPost.value = parseCommentsJson(rawComments)
+            val parsed = parseCommentsJson(rawComments)
+                .filterKeys { !it.startsWith("starter_") }
+                .mapValues { (_, list) -> list.filterNot { it.id.startsWith("starter_") } }
+            _localCommentsByPost.value = parsed
         } else {
-            val now = System.currentTimeMillis()
-            val seedComments = mapOf(
-                "starter_post_tomato_blight" to listOf(
-                    ForumComment(
-                        id = "starter_cmt_1",
-                        postId = "starter_post_tomato_blight",
-                        authorId = "starter_expert_ananya",
-                        authorName = "ডঃ অনন্যা সেন / Dr. Ananya Sen",
-                        authorRole = "EXPERT",
-                        content = ForumStarterTranslations.getLocalizedComment(ForumComment(id = "starter_cmt_1"), AppLanguage.ENGLISH),
-                        moderationStatus = ForumModerationStatus.APPROVED.code,
-                        createdAt = toTimestamp(now - 3600_000L * 3),
-                        updatedAt = toTimestamp(now - 3600_000L * 3)
-                    ),
-                    ForumComment(
-                        id = "starter_cmt_2",
-                        postId = "starter_post_tomato_blight",
-                        authorId = "starter_farmer_bikash",
-                        authorName = "বিকাশ রায় / Bikash Roy",
-                        authorRole = "FARMER",
-                        content = ForumStarterTranslations.getLocalizedComment(ForumComment(id = "starter_cmt_2"), AppLanguage.ENGLISH),
-                        moderationStatus = ForumModerationStatus.APPROVED.code,
-                        createdAt = toTimestamp(now - 3600_000L * 2),
-                        updatedAt = toTimestamp(now - 3600_000L * 2)
-                    )
-                ),
-                "starter_post_tea_mite" to listOf(
-                    ForumComment(
-                        id = "starter_cmt_3",
-                        postId = "starter_post_tea_mite",
-                        authorId = "starter_farmer_ramesh",
-                        authorName = "রামেশ মণ্ডল / Ramesh Mandal",
-                        authorRole = "FARMER",
-                        content = ForumStarterTranslations.getLocalizedComment(ForumComment(id = "starter_cmt_3"), AppLanguage.ENGLISH),
-                        moderationStatus = ForumModerationStatus.APPROVED.code,
-                        createdAt = toTimestamp(now - 3600_000L * 10),
-                        updatedAt = toTimestamp(now - 3600_000L * 10)
-                    )
-                )
-            )
-            saveCommentsLocal(seedComments)
+            _localCommentsByPost.value = emptyMap()
         }
 
         val rawReports = prefs.getString("reports_json", null)

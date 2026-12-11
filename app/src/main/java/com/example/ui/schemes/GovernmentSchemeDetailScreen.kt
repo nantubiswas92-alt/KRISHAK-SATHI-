@@ -1,6 +1,7 @@
 package com.example.ui.schemes
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,11 +48,16 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.data.model.GovernmentScheme
 import com.example.data.model.SchemeApplicationStatus
@@ -169,7 +176,73 @@ fun GovernmentSchemeDetailScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Mandatory Safety & Transparency Notice
+                // Scheme Visual Illustration Banner
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("scheme_detail_visual_banner")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(138.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_govt_services_banner),
+                                contentDescription = scheme.getName(currentLanguage),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color(0x44102D23),
+                                                Color(0xDC102D23)
+                                            )
+                                        )
+                                    )
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_luxury_govt_services),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = scheme.resolveCategory().getLabel(currentLanguage),
+                                        color = RoyalSoftGold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = scheme.getName(currentLanguage),
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Mandatory Safety, Independence & Honesty Notice
                 item {
                     Surface(
                         color = RoyalGreenSecondaryBg,
@@ -190,12 +263,19 @@ fun GovernmentSchemeDetailScreen(
                                 tint = RoyalGold,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     text = L10n.t("schemes_disclaimer_title", currentLanguage),
                                     color = RoyalSoftGold,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp
+                                )
+                                Text(
+                                    text = L10n.t("govt_hub_cannot_apply_notice", currentLanguage),
+                                    color = RoyalTextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 16.sp
                                 )
                                 Text(
                                     text = SchemeFallbackText.disclaimer(currentLanguage),

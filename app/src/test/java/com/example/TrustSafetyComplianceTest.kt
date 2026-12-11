@@ -326,4 +326,29 @@ class TrustSafetyComplianceTest {
         assertNull(nurseryRepo.observeUserApplication("farmer_suman_sarkar").first())
         assertTrue(nurseryRepo.observeAllApplications().first().isNotEmpty())
     }
+
+    @Test
+    fun `permissions control card renders trilingual controls and privacy policy discloses foreground-only permissions`() {
+        composeRule.setContent {
+            KrishakSathiTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    com.example.ui.profile.PermissionsControlCard(currentLanguage = AppLanguage.BENGALI)
+                    com.example.ui.profile.PermissionsControlCard(currentLanguage = AppLanguage.ENGLISH)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasTestTag("profile_permissions_control_card") and
+                androidx.compose.ui.test.hasAnyDescendant(
+                    androidx.compose.ui.test.hasText("App Permissions & Transparency")
+                )
+        ).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(
+            hasTestTag("profile_permissions_control_card") and
+                androidx.compose.ui.test.hasAnyDescendant(
+                    androidx.compose.ui.test.hasText("অ্যাপ অনুমতি ও ডিভাইস নিয়ন্ত্রণ")
+                )
+        ).performScrollTo().assertIsDisplayed()
+    }
 }

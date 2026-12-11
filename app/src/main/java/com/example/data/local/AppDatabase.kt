@@ -10,32 +10,47 @@ import com.example.data.local.dao.AiIntelligenceDao
 import com.example.data.local.dao.CropDao
 import com.example.data.local.dao.ExpenseDao
 import com.example.data.local.dao.ExpertConsultationDao
+import com.example.data.local.dao.FarmDiaryDao
 import com.example.data.local.dao.GeneralAiDao
 import com.example.data.local.dao.GovernmentSchemeDao
 import com.example.data.local.dao.LeadingFarmerDao
 import com.example.data.local.dao.MachineryDao
 import com.example.data.local.dao.NurseryDao
+import com.example.data.local.dao.NurseryMarketplaceDao
 import com.example.data.local.dao.PestDiseaseDao
+import com.example.data.local.dao.Phase3FeatureDao
 import com.example.data.local.dao.PlantCatalogDao
 import com.example.data.local.dao.PlantKingdomDao
 import com.example.data.local.dao.SeedListingDao
 import com.example.data.local.dao.SeoDiscoveryDao
 import com.example.data.local.dao.TreatmentDao
 import com.example.data.local.dao.TrustSafetyDao
+import com.example.data.local.dao.WeatherDao
 import com.example.data.model.PromoBannerDao
 import com.example.data.model.PromoBannerEntity
 import com.example.data.local.entity.AiFeedbackEntity
 import com.example.data.local.entity.AiKnowledgeDocEntity
+import com.example.data.local.entity.AiResponseCacheEntity
 import com.example.data.local.entity.AiTelemetryLogEntity
+import com.example.data.local.entity.SoilHealthReportEntity
 import com.example.data.local.entity.ConsultationAppointmentEntity
 import com.example.data.local.entity.ConsultationMessageEntity
 import com.example.data.local.entity.CropEntity
 import com.example.data.local.entity.ExpenseEntity
+import com.example.data.local.entity.ExpertArticleEntity
 import com.example.data.local.entity.ExpertAuditLogEntity
+import com.example.data.local.entity.ExpertCallbackRequestEntity
 import com.example.data.local.entity.ExpertEntity
+import com.example.data.local.entity.ExpertQuestionEntity
 import com.example.data.local.entity.ExpertReviewEntity
+import com.example.data.local.entity.SavedExpertArticleEntity
+import com.example.data.local.entity.FarmActivityLogEntity
+import com.example.data.local.entity.FarmIncomeEntity
+import com.example.data.local.entity.FarmPlotEntity
 import com.example.data.local.entity.FarmerAuditLogEntity
 import com.example.data.local.entity.FarmerContactRequestEntity
+import com.example.data.local.entity.FarmingAlertInboxEntity
+import com.example.data.local.entity.FarmingCalendarTaskEntity
 import com.example.data.local.entity.FraudReportEntity
 import com.example.data.local.entity.GeneralAiMessageEntity
 import com.example.data.local.entity.GeneralAiSessionEntity
@@ -54,10 +69,15 @@ import com.example.data.local.entity.MachineryRentalEntity
 import com.example.data.local.entity.MachineryResearchQueueEntity
 import com.example.data.local.entity.MachineryReviewEntity
 import com.example.data.local.entity.MachineryServiceRequestEntity
+import com.example.data.local.entity.MarketRateCacheEntity
+import com.example.data.local.entity.NurseryCartEntity
 import com.example.data.local.entity.NurseryEntity
 import com.example.data.local.entity.PestDiseaseEntity
+import com.example.data.local.entity.PlantCarePassportEntity
 import com.example.data.local.entity.PlantCatalogEntity
 import com.example.data.local.entity.PlantKingdomEntity
+import com.example.data.local.entity.PriceAlertWatchEntity
+import com.example.data.local.entity.SavedFarmLocationEntity
 import com.example.data.local.entity.SeedListingEntity
 import com.example.data.local.entity.SellerSuspensionEntity
 import com.example.data.local.entity.SeoArticleEntity
@@ -66,6 +86,7 @@ import com.example.data.local.entity.SeoReferralLogEntity
 import com.example.data.local.entity.TreatmentEntity
 import com.example.data.local.entity.TrustAuditLogEntity
 import com.example.data.local.entity.WbNurseryDirectoryEntity
+import com.example.data.local.entity.WeatherCacheEntity
 
 @Database(
     entities = [
@@ -83,6 +104,10 @@ import com.example.data.local.entity.WbNurseryDirectoryEntity
         ConsultationMessageEntity::class,
         ExpertReviewEntity::class,
         ExpertAuditLogEntity::class,
+        ExpertQuestionEntity::class,
+        ExpertCallbackRequestEntity::class,
+        ExpertArticleEntity::class,
+        SavedExpertArticleEntity::class,
         LeadingFarmerEntity::class,
         FarmerContactRequestEntity::class,
         FarmerAuditLogEntity::class,
@@ -91,6 +116,8 @@ import com.example.data.local.entity.WbNurseryDirectoryEntity
         AiKnowledgeDocEntity::class,
         AiTelemetryLogEntity::class,
         AiFeedbackEntity::class,
+        AiResponseCacheEntity::class,
+        SoilHealthReportEntity::class,
         SeoArticleEntity::class,
         SeoConfigEntity::class,
         SeoReferralLogEntity::class,
@@ -111,10 +138,21 @@ import com.example.data.local.entity.WbNurseryDirectoryEntity
         GrievanceTicketEntity::class,
         SellerSuspensionEntity::class,
         TrustAuditLogEntity::class,
-        InquiryActivityLogEntity::class
+        InquiryActivityLogEntity::class,
+        SavedFarmLocationEntity::class,
+        WeatherCacheEntity::class,
+        NurseryCartEntity::class,
+        FarmPlotEntity::class,
+        FarmActivityLogEntity::class,
+        FarmIncomeEntity::class,
+        FarmingCalendarTaskEntity::class,
+        PlantCarePassportEntity::class,
+        MarketRateCacheEntity::class,
+        PriceAlertWatchEntity::class,
+        FarmingAlertInboxEntity::class
     ],
-    version = 14,
-    exportSchema = false
+    version = 20,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun expenseDao(): ExpenseDao
@@ -122,6 +160,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun pestDiseaseDao(): PestDiseaseDao
     abstract fun treatmentDao(): TreatmentDao
     abstract fun nurseryDao(): NurseryDao
+    abstract fun nurseryMarketplaceDao(): NurseryMarketplaceDao
     abstract fun plantCatalogDao(): PlantCatalogDao
     abstract fun seedListingDao(): SeedListingDao
     abstract fun generalAiDao(): GeneralAiDao
@@ -134,6 +173,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun promoBannerDao(): PromoBannerDao
     abstract fun machineryDao(): MachineryDao
     abstract fun trustSafetyDao(): TrustSafetyDao
+    abstract fun weatherDao(): WeatherDao
+    abstract fun farmDiaryDao(): FarmDiaryDao
+    abstract fun phase3FeatureDao(): Phase3FeatureDao
 
     companion object {
         @Volatile
@@ -805,6 +847,451 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS saved_farm_locations (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        label TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        district TEXT NOT NULL,
+                        locality TEXT NOT NULL,
+                        pinCode TEXT NOT NULL,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        isDefault INTEGER NOT NULL,
+                        soilTypeCode TEXT NOT NULL,
+                        irrigationMethodCode TEXT NOT NULL,
+                        alertsOptIn INTEGER NOT NULL,
+                        sourceType TEXT NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_saved_farm_locations_userId_isDefault ON saved_farm_locations(userId, isDefault)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS weather_cache (
+                        cacheKey TEXT NOT NULL PRIMARY KEY,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        forecastJson TEXT NOT NULL,
+                        imdAlertsJson TEXT NOT NULL,
+                        imdStatusName TEXT NOT NULL,
+                        imdStatusDetail TEXT NOT NULL,
+                        sourceName TEXT NOT NULL,
+                        providerTimestampIso TEXT NOT NULL,
+                        forecastValidUntilIso TEXT NOT NULL,
+                        fetchedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_weather_cache_fetchedAtMillis ON weather_cache(fetchedAtMillis)")
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS nursery_cart_items (
+                        productId TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        nurseryId TEXT NOT NULL,
+                        sellerUserId TEXT NOT NULL,
+                        nurseryName TEXT NOT NULL,
+                        productName TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        imageUrl TEXT NOT NULL,
+                        unitPrice REAL NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        deliveryCharge REAL NOT NULL,
+                        deliveryAvailable INTEGER NOT NULL,
+                        serviceAreasCsv TEXT NOT NULL,
+                        maxAvailableStock INTEGER NOT NULL,
+                        addedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_nursery_cart_items_userId_nurseryId ON nursery_cart_items(userId, nurseryId)")
+            }
+        }
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS farm_plots (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        district TEXT NOT NULL,
+                        locality TEXT NOT NULL,
+                        areaValue REAL NOT NULL,
+                        areaUnit TEXT NOT NULL,
+                        soilType TEXT NOT NULL,
+                        irrigationType TEXT NOT NULL,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        notes TEXT NOT NULL,
+                        syncPending INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farm_plots_userId_updatedAtMillis ON farm_plots(userId, updatedAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farm_plots_district ON farm_plots(district)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS farm_activity_logs (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        farmId TEXT NOT NULL,
+                        cropId TEXT NOT NULL,
+                        cropName TEXT NOT NULL,
+                        activityType TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        costAmount REAL NOT NULL,
+                        quantityText TEXT NOT NULL,
+                        activityDateMillis INTEGER NOT NULL,
+                        syncPending INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farm_activity_logs_userId_activityDateMillis ON farm_activity_logs(userId, activityDateMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farm_activity_logs_farmId_cropId ON farm_activity_logs(farmId, cropId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farm_activity_logs_activityType ON farm_activity_logs(activityType)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS farm_income_logs (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        farmId TEXT NOT NULL,
+                        cropId TEXT NOT NULL,
+                        cropName TEXT NOT NULL,
+                        sourceType TEXT NOT NULL,
+                        relatedOrderId TEXT NOT NULL,
+                        buyerName TEXT NOT NULL,
+                        quantityText TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        incomeDateMillis INTEGER NOT NULL,
+                        notes TEXT NOT NULL,
+                        syncPending INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farm_income_logs_userId_incomeDateMillis ON farm_income_logs(userId, incomeDateMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farm_income_logs_farmId_cropId ON farm_income_logs(farmId, cropId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farm_income_logs_relatedOrderId ON farm_income_logs(relatedOrderId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS farming_calendar_tasks (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        farmId TEXT NOT NULL,
+                        cropId TEXT NOT NULL,
+                        cropName TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        taskCategory TEXT NOT NULL,
+                        growthStage TEXT NOT NULL,
+                        scheduledDateMillis INTEGER NOT NULL,
+                        originalDateMillis INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        weatherAdjusted INTEGER NOT NULL,
+                        weatherReason TEXT NOT NULL,
+                        isCustom INTEGER NOT NULL,
+                        linkedActivityLogId TEXT NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farming_calendar_tasks_userId_scheduledDateMillis ON farming_calendar_tasks(userId, scheduledDateMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farming_calendar_tasks_farmId_cropId ON farming_calendar_tasks(farmId, cropId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farming_calendar_tasks_status ON farming_calendar_tasks(status)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS plant_care_passports (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        ownerUserId TEXT NOT NULL,
+                        publicToken TEXT NOT NULL,
+                        plantCatalogId TEXT NOT NULL,
+                        speciesName TEXT NOT NULL,
+                        varietyName TEXT NOT NULL,
+                        nurseryId TEXT NOT NULL,
+                        nurseryName TEXT NOT NULL,
+                        orderId TEXT NOT NULL,
+                        purchaseDateMillis INTEGER NOT NULL,
+                        sunlightGuide TEXT NOT NULL,
+                        wateringIntervalDays INTEGER NOT NULL,
+                        soilMixGuide TEXT NOT NULL,
+                        seasonalCareSummary TEXT NOT NULL,
+                        lastWateredMillis INTEGER NOT NULL,
+                        nextCareDueMillis INTEGER NOT NULL,
+                        verifiedOrigin INTEGER NOT NULL,
+                        notes TEXT NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_plant_care_passports_ownerUserId_updatedAtMillis ON plant_care_passports(ownerUserId, updatedAtMillis)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_plant_care_passports_publicToken ON plant_care_passports(publicToken)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_plant_care_passports_orderId ON plant_care_passports(orderId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS market_rate_cache (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        commodity TEXT NOT NULL,
+                        variety TEXT NOT NULL,
+                        marketName TEXT NOT NULL,
+                        district TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        minPrice REAL NOT NULL,
+                        maxPrice REAL NOT NULL,
+                        modalPrice REAL NOT NULL,
+                        unit TEXT NOT NULL,
+                        publishedDateIso TEXT NOT NULL,
+                        publishedTimestampMillis INTEGER NOT NULL,
+                        sourceName TEXT NOT NULL,
+                        fetchedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_market_rate_cache_commodity_district ON market_rate_cache(commodity, district)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_market_rate_cache_publishedTimestampMillis ON market_rate_cache(publishedTimestampMillis)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS price_alert_watches (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        commodity TEXT NOT NULL,
+                        preferredMarket TEXT NOT NULL,
+                        district TEXT NOT NULL,
+                        targetModalPrice REAL NOT NULL,
+                        unit TEXT NOT NULL,
+                        isActive INTEGER NOT NULL,
+                        lastTriggeredRateId TEXT NOT NULL,
+                        lastTriggeredAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_price_alert_watches_userId_isActive ON price_alert_watches(userId, isActive)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_price_alert_watches_commodity ON price_alert_watches(commodity)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS farming_alerts_inbox (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        sourceEventId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        body TEXT NOT NULL,
+                        deepLinkRoute TEXT NOT NULL,
+                        isRead INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farming_alerts_inbox_userId_createdAtMillis ON farming_alerts_inbox(userId, createdAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_farming_alerts_inbox_userId_isRead ON farming_alerts_inbox(userId, isRead)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_farming_alerts_inbox_userId_sourceEventId ON farming_alerts_inbox(userId, sourceEventId)")
+            }
+        }
+
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN verificationTier TEXT NOT NULL DEFAULT 'INSTITUTIONAL_DIRECTORY'")
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN verificationSource TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN lastVerifiedDate TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN consultationHours TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN officialPortalUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN regionState TEXT NOT NULL DEFAULT 'West Bengal'")
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN inAppConsultationEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN ownerConsentStatus TEXT NOT NULL DEFAULT 'PUBLIC_DIRECTORY_RECORD'")
+                db.execSQL("ALTER TABLE agriculture_experts ADD COLUMN consultationMethodsCsv TEXT NOT NULL DEFAULT 'INSTITUTION_OFFICE'")
+
+                db.execSQL("ALTER TABLE consultation_appointments ADD COLUMN growthStage TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE consultation_appointments ADD COLUMN attachmentPhotoUri TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE consultation_appointments ADD COLUMN followUpReminderDate TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE consultation_appointments ADD COLUMN expertFollowUpNotes TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS expert_questions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        farmerId TEXT NOT NULL,
+                        farmerName TEXT NOT NULL,
+                        expertId TEXT NOT NULL,
+                        expertName TEXT NOT NULL,
+                        cropName TEXT NOT NULL,
+                        cropVariety TEXT NOT NULL,
+                        growthStage TEXT NOT NULL,
+                        problemCategory TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        district TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        soilInfo TEXT NOT NULL,
+                        photoUri TEXT NOT NULL,
+                        videoRef TEXT NOT NULL,
+                        preferredLanguage TEXT NOT NULL,
+                        preferredMethod TEXT NOT NULL,
+                        consentSharedAiContext INTEGER NOT NULL,
+                        aiReferralSummary TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        expertReply TEXT NOT NULL,
+                        expertNotes TEXT NOT NULL,
+                        respondedByName TEXT NOT NULL,
+                        followUpDate TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_expert_questions_farmerId_createdAtMillis ON expert_questions(farmerId, createdAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_expert_questions_expertId_status ON expert_questions(expertId, status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_expert_questions_problemCategory ON expert_questions(problemCategory)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS expert_callbacks (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        farmerId TEXT NOT NULL,
+                        farmerName TEXT NOT NULL,
+                        farmerPhone TEXT NOT NULL,
+                        expertId TEXT NOT NULL,
+                        expertName TEXT NOT NULL,
+                        cropTopic TEXT NOT NULL,
+                        preferredTimeWindow TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_expert_callbacks_farmerId_createdAtMillis ON expert_callbacks(farmerId, createdAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_expert_callbacks_expertId_status ON expert_callbacks(expertId, status)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS expert_articles (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        authorExpertId TEXT NOT NULL,
+                        authorName TEXT NOT NULL,
+                        categoryKey TEXT NOT NULL,
+                        titleBn TEXT NOT NULL,
+                        titleHi TEXT NOT NULL,
+                        titleEn TEXT NOT NULL,
+                        summaryBn TEXT NOT NULL,
+                        summaryHi TEXT NOT NULL,
+                        summaryEn TEXT NOT NULL,
+                        bodyBn TEXT NOT NULL,
+                        bodyHi TEXT NOT NULL,
+                        bodyEn TEXT NOT NULL,
+                        sourceCitation TEXT NOT NULL,
+                        safetyDisclaimer TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_expert_articles_categoryKey ON expert_articles(categoryKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_expert_articles_status_createdAtMillis ON expert_articles(status, createdAtMillis)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS saved_expert_articles (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        articleId TEXT NOT NULL,
+                        savedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_saved_expert_articles_userId_articleId ON saved_expert_articles(userId, articleId)")
+            }
+        }
+
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE weather_cache ADD COLUMN provider TEXT NOT NULL DEFAULT 'OPEN_METEO'")
+                db.execSQL("ALTER TABLE weather_cache ADD COLUMN coordinateKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE weather_cache SET coordinateKey = cacheKey WHERE coordinateKey = ''")
+                db.execSQL("ALTER TABLE weather_cache ADD COLUMN expiresAtMillis INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE weather_cache ADD COLUMN lastModifiedHeader TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE weather_cache ADD COLUMN etagHeader TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE weather_cache ADD COLUMN retryAfterUntilMillis INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_weather_cache_provider_coordinateKey ON weather_cache(provider, coordinateKey)")
+            }
+        }
+
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE general_ai_messages ADD COLUMN isBookmarked INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_response_cache (
+                        cacheKeyHash TEXT NOT NULL PRIMARY KEY,
+                        assistantMode TEXT NOT NULL,
+                        language TEXT NOT NULL,
+                        cropId TEXT NOT NULL,
+                        responseText TEXT NOT NULL,
+                        citationsJson TEXT NOT NULL,
+                        providerUsed TEXT NOT NULL,
+                        modelUsed TEXT NOT NULL,
+                        hitCount INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL,
+                        expiresAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ai_response_cache_expiresAtMillis ON ai_response_cache(expiresAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ai_response_cache_language_cropId ON ai_response_cache(language, cropId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS soil_health_reports (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        plotName TEXT NOT NULL,
+                        cropId TEXT NOT NULL,
+                        soilType TEXT NOT NULL,
+                        ph REAL,
+                        ecDsM REAL,
+                        organicCarbonPct REAL,
+                        nitrogenKgHa REAL,
+                        phosphorusKgHa REAL,
+                        potassiumKgHa REAL,
+                        sulphurPpm REAL,
+                        zincPpm REAL,
+                        boronPpm REAL,
+                        ironPpm REAL,
+                        labName TEXT NOT NULL,
+                        reportDate TEXT NOT NULL,
+                        interpretationSummary TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_soil_health_reports_userId_createdAtMillis ON soil_health_reports(userId, createdAtMillis)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -819,7 +1306,13 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
-                        MIGRATION_13_14
+                        MIGRATION_13_14,
+                        MIGRATION_14_15,
+                        MIGRATION_15_16,
+                        MIGRATION_16_17,
+                        MIGRATION_17_18,
+                        MIGRATION_18_19,
+                        MIGRATION_19_20
                     )
                     .build()
                 INSTANCE = instance

@@ -102,12 +102,18 @@ import com.example.util.L10n
 import com.example.util.isCompactNarrowScreen
 import com.example.util.safeStartActivity
 import com.example.util.toLocalizedDoubleOrNull
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Warning
+import com.example.data.local.entity.FraudReasonCode
 import com.example.data.local.entity.FraudTargetType
 import com.example.data.local.session.UserSessionManager
+import com.example.data.model.AppUserRole
+import com.example.data.model.BuyerOffer
+import com.example.data.model.ConnectContextType
 import com.example.data.model.NurseryApplication
 import com.example.data.model.NurseryApplicationStatus
+import com.example.data.model.Order
 import com.example.data.remote.NurseryApplicationRepository
 import com.example.data.repository.TrustAndSafetyRepository
 import com.example.ui.components.OfflineModeBanner
@@ -181,6 +187,26 @@ private fun localizeMarketplaceStatus(status: String, lang: AppLanguage): String
             AppLanguage.HINDI -> "पुष्ट (Confirmed)"
             AppLanguage.ENGLISH -> "Confirmed"
         }
+        "READY_FOR_PICKUP" -> when (lang) {
+            AppLanguage.BENGALI -> "পিকআপের জন্য প্রস্তুত"
+            AppLanguage.HINDI -> "पिकअप के लिए तैयार"
+            AppLanguage.ENGLISH -> "Ready for Pickup"
+        }
+        "PICKED_UP" -> when (lang) {
+            AppLanguage.BENGALI -> "সংগৃহীত"
+            AppLanguage.HINDI -> "पिकअप पूरा"
+            AppLanguage.ENGLISH -> "Picked Up"
+        }
+        "DELIVERED", "COMPLETED" -> when (lang) {
+            AppLanguage.BENGALI -> "সম্পন্ন"
+            AppLanguage.HINDI -> "पूर्ण"
+            AppLanguage.ENGLISH -> "Completed"
+        }
+        "DISPUTED" -> when (lang) {
+            AppLanguage.BENGALI -> "বিতর্কিত / পর্যালোচনাধীন"
+            AppLanguage.HINDI -> "विवादित / समीक्षाधीन"
+            AppLanguage.ENGLISH -> "Disputed"
+        }
         else -> status
     }
 }
@@ -209,7 +235,18 @@ fun MarketplaceScreen(
     farmerName: String,
     onBack: () -> Unit,
     onSellClick: () -> Unit,
-    onOpenMachineryHub: () -> Unit = {}
+    onOpenMachineryHub: () -> Unit = {},
+    onOpenNurseryHubCart: () -> Unit = {},
+    onOpenNurseryOrdersTracking: () -> Unit = {},
+    onOpenConnectChat: (
+        otherUserId: String,
+        otherName: String,
+        otherRoleLabel: String,
+        contextType: String,
+        contextId: String,
+        contextTitle: String
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    initialTab: Int = 0
 ) {
     val context = LocalContext.current
     val repository = remember { FirestoreRepository(context) }
@@ -217,13 +254,17 @@ fun MarketplaceScreen(
     val nurseryAppRepo = remember { NurseryApplicationRepository(context) }
     val trustRepo = remember { TrustAndSafetyRepository(context) }
     val coroutineScope = rememberCoroutineScope()
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    LaunchedEffect(initialTab) {
+        selectedTab = initialTab.coerceIn(0, 3)
+    }
     var processingOfferId by remember { mutableStateOf<String?>(null) }
 
     val listings by repository.observeProduceListings().collectAsState(initial = emptyList())
     val offers by repository.observeBuyerOffers(userId).collectAsState(initial = emptyList())
     val orders by repository.observeOrders(userId).collectAsState(initial = emptyList())
     val approvedNurseryProducts by nurseryProductRepo.observeApprovedMarketplaceProducts().collectAsState(initial = emptyList())
+    val cartItems by nurseryProductRepo.observeCartForUser(userId).collectAsState(initial = emptyList())
     val nurseryApps by nurseryAppRepo.allApplicationsFlow.collectAsState(initial = emptyList())
     val suspendedSellerIds by trustRepo.observeSuspendedSellerIds().collectAsState(initial = emptySet())
 
@@ -254,6 +295,9 @@ fun MarketplaceScreen(
     var orderingProduct by remember { mutableStateOf<NurseryProduct?>(null) }
     var viewingSellerProfile by remember { mutableStateOf<NurseryProduct?>(null) }
     var reportingProduct by remember { mutableStateOf<NurseryProduct?>(null) }
+    var makingOfferListing by remember { mutableStateOf<ProduceListing?>(null) }
+    var counteringOffer by remember { mutableStateOf<BuyerOffer?>(null) }
+    var disputingCropOrder by remember { mutableStateOf<Order?>(null) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -463,6 +507,20 @@ fun MarketplaceScreen(
                                 nurseryApps = nurseryApps,
                                 suspendedSellerIds = suspendedSellerIds,
                                 currentLanguage = currentLanguage,
+                                cartItemCount = cartItems.sumOf { it.quantity },
+                                onOpenNurseryHubCart = onOpenNurseryHubCart,
+                                onOpenNurseryOrdersTracking = onOpenNurseryOrdersTracking,
+                                onAddToCart = { prod ->
+                                    coroutineScope.launch {
+                                        val res = nurseryProductRepo.addToCart(userId, prod, 1)
+                                        Toast.makeText(
+                                            context,
+                                            if (res.isSuccess) L10n.t("nursery_added_to_cart", currentLanguage)
+                                            else (res.exceptionOrNull()?.message ?: "Could not add to cart"),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
                                 onOrderClick = { orderingProduct = it },
                                 onProfileClick = { viewingSellerProfile = it },
                                 onReportClick = { reportingProduct = it }
@@ -635,6 +693,73 @@ fun MarketplaceScreen(
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                                         )
                                                     }
+
+                                                    if (item.status == "ACTIVE" &&
+                                                        item.farmerId.isNotBlank() &&
+                                                        item.farmerId != userId &&
+                                                        item.farmerId !in suspendedSellerIds
+                                                    ) {
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        FlowRow(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Button(
+                                                                onClick = { makingOfferListing = item },
+                                                                colors = ButtonDefaults.buttonColors(
+                                                                    containerColor = AgriGreenPrimary,
+                                                                    contentColor = Color.White
+                                                                ),
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                                modifier = Modifier
+                                                                    .heightIn(min = 48.dp)
+                                                                    .testTag("make_offer_btn_${item.id}")
+                                                            ) {
+                                                                Icon(Icons.Default.PriceCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Text(
+                                                                    text = when (currentLanguage) {
+                                                                        AppLanguage.BENGALI -> "মূল্য প্রস্তাব দিন"
+                                                                        AppLanguage.HINDI -> "भाव प्रस्ताव भेजें"
+                                                                        AppLanguage.ENGLISH -> "Make Offer"
+                                                                    },
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                            }
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    onOpenConnectChat(
+                                                                        item.farmerId,
+                                                                        item.farmerName.ifBlank { "Farmer" },
+                                                                        AppUserRole.FARMER_CUSTOMER.getLabel(currentLanguage),
+                                                                        ConnectContextType.CROP_LISTING,
+                                                                        item.id,
+                                                                        localizeProduceName(item.product, currentLanguage)
+                                                                    )
+                                                                },
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                                modifier = Modifier
+                                                                    .heightIn(min = 48.dp)
+                                                                    .testTag("chat_farmer_btn_${item.id}")
+                                                            ) {
+                                                                Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Text(
+                                                                    text = when (currentLanguage) {
+                                                                        AppLanguage.BENGALI -> "কৃষকের সাথে চ্যাট"
+                                                                        AppLanguage.HINDI -> "किसान से चैट"
+                                                                        AppLanguage.ENGLISH -> "Chat Farmer"
+                                                                    },
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.SemiBold
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -670,6 +795,29 @@ fun MarketplaceScreen(
                                 } else {
                                     items(offers) { offer ->
                                         val isProcessing = processingOfferId == offer.id
+                                        val isFarmerUser = offer.farmerId == userId
+                                        val isBuyerUser = offer.buyerId == userId
+                                        val matchedListing = listings.firstOrNull { it.id == offer.listingId }
+                                        val counterpartyId = if (isFarmerUser) offer.buyerId else offer.farmerId
+                                        val counterpartyName = if (isFarmerUser) {
+                                            offer.buyerName.ifBlank { "Crop Buyer" }
+                                        } else {
+                                            matchedListing?.farmerName?.ifBlank { "Farmer" } ?: "Farmer"
+                                        }
+                                        val counterpartyRole = if (isFarmerUser) {
+                                            AppUserRole.CROP_BUYER.getLabel(currentLanguage)
+                                        } else {
+                                            AppUserRole.FARMER_CUSTOMER.getLabel(currentLanguage)
+                                        }
+                                        val canRespond = when (offer.status) {
+                                            "PENDING" -> isFarmerUser
+                                            "COUNTERED" -> if (offer.lastActionByUid.isNotBlank()) {
+                                                offer.lastActionByUid != userId
+                                            } else {
+                                                isBuyerUser
+                                            }
+                                            else -> false
+                                        }
                                         Card(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -696,7 +844,7 @@ fun MarketplaceScreen(
                                                         )
                                                         Spacer(modifier = Modifier.width(6.dp))
                                                         Text(
-                                                            text = offer.buyerName,
+                                                            text = if (isFarmerUser) offer.buyerName else "$counterpartyName (${offer.buyerName})",
                                                             fontWeight = FontWeight.Bold,
                                                             fontSize = 16.sp,
                                                             color = MaterialTheme.colorScheme.onSurface
@@ -717,6 +865,15 @@ fun MarketplaceScreen(
                                                     )
                                                 }
 
+                                                matchedListing?.let { ml ->
+                                                    Text(
+                                                        text = "${localizeProduceName(ml.product, currentLanguage)} • ${ml.quantity} ${localizeUnit(ml.unit, currentLanguage)}",
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+
                                                 Text(
                                                     text = when (currentLanguage) {
                                                         AppLanguage.BENGALI -> "ক্রেতার প্রস্তাবিত দর: ₹${offer.offeredPricePerUnit} / ইউনিট"
@@ -731,9 +888,9 @@ fun MarketplaceScreen(
                                                 if (offer.counterPricePerUnit != null) {
                                                     Text(
                                                         text = when (currentLanguage) {
-                                                            AppLanguage.BENGALI -> "আপনার পাল্টা প্রস্তাব (Counter): ₹${offer.counterPricePerUnit}"
-                                                            AppLanguage.HINDI -> "आपका जवाबी प्रस्ताव (Counter): ₹${offer.counterPricePerUnit}"
-                                                            AppLanguage.ENGLISH -> "Your Counter Offer: ₹${offer.counterPricePerUnit}"
+                                                            AppLanguage.BENGALI -> "পাল্টা প্রস্তাব (Counter): ₹${offer.counterPricePerUnit}"
+                                                            AppLanguage.HINDI -> "जवाबी प्रस्ताव (Counter): ₹${offer.counterPricePerUnit}"
+                                                            AppLanguage.ENGLISH -> "Counter Offer: ₹${offer.counterPricePerUnit}"
                                                         },
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 15.sp,
@@ -741,24 +898,31 @@ fun MarketplaceScreen(
                                                     )
                                                 }
 
-                                                // Action buttons: Accept / Counter / Reject
-                                                if (offer.status == "PENDING" || offer.status == "COUNTERED") {
-                                                    FlowRow(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
+                                                if (offer.notes.isNotBlank()) {
+                                                    Text(
+                                                        text = offer.notes,
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+
+                                                // Action buttons: Accept / Counter / Reject / Chat
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    if (canRespond) {
                                                         Button(
                                                             onClick = {
                                                                 if (isProcessing) return@Button
                                                                 processingOfferId = offer.id
                                                                 coroutineScope.launch {
                                                                     try {
-                                                                        val matchListing = listings.find { it.id == offer.listingId }
-                                                                        if (matchListing != null) {
-                                                                            repository.createOrderFromOffer(offer, matchListing)
+                                                                        if (matchedListing != null) {
+                                                                            repository.createOrderFromOffer(offer, matchedListing)
                                                                         } else {
-                                                                            repository.updateOfferStatus(offer.id, "ACCEPTED")
+                                                                            repository.updateOfferStatus(offer.id, "ACCEPTED", actorUserId = userId)
                                                                         }
                                                                     } catch (e: CancellationException) {
                                                                         throw e
@@ -789,22 +953,7 @@ fun MarketplaceScreen(
                                                         }
 
                                                         Button(
-                                                            onClick = {
-                                                                if (isProcessing) return@Button
-                                                                processingOfferId = offer.id
-                                                                coroutineScope.launch {
-                                                                    try {
-                                                                        val counter = offer.offeredPricePerUnit + 2.0
-                                                                        repository.updateOfferStatus(offer.id, "COUNTERED", counter)
-                                                                    } catch (e: CancellationException) {
-                                                                        throw e
-                                                                    } catch (e: Exception) {
-                                                                        Toast.makeText(context, e.localizedMessage ?: "Error countering offer", Toast.LENGTH_SHORT).show()
-                                                                    } finally {
-                                                                        processingOfferId = null
-                                                                    }
-                                                                }
-                                                            },
+                                                            onClick = { counteringOffer = offer },
                                                             enabled = !isProcessing,
                                                             modifier = Modifier.heightIn(min = 48.dp),
                                                             colors = ButtonDefaults.buttonColors(
@@ -815,9 +964,9 @@ fun MarketplaceScreen(
                                                         ) {
                                                             Text(
                                                                 when (currentLanguage) {
-                                                                    AppLanguage.BENGALI -> "কাউন্টার +২"
-                                                                    AppLanguage.HINDI -> "काउंटर +2"
-                                                                    AppLanguage.ENGLISH -> "Counter +2"
+                                                                    AppLanguage.BENGALI -> "পাল্টা দাম দিন"
+                                                                    AppLanguage.HINDI -> "काउंटर दर दें"
+                                                                    AppLanguage.ENGLISH -> "Counter Rate"
                                                                 }
                                                             )
                                                         }
@@ -828,7 +977,7 @@ fun MarketplaceScreen(
                                                                 processingOfferId = offer.id
                                                                 coroutineScope.launch {
                                                                     try {
-                                                                        repository.updateOfferStatus(offer.id, "REJECTED")
+                                                                        repository.updateOfferStatus(offer.id, "REJECTED", actorUserId = userId)
                                                                     } catch (e: CancellationException) {
                                                                         throw e
                                                                     } catch (e: Exception) {
@@ -856,17 +1005,76 @@ fun MarketplaceScreen(
                                                                 }
                                                             )
                                                         }
+                                                    } else if (offer.status == "PENDING" && isBuyerUser) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                if (isProcessing) return@OutlinedButton
+                                                                processingOfferId = offer.id
+                                                                coroutineScope.launch {
+                                                                    try {
+                                                                        repository.updateOfferStatus(offer.id, "REJECTED", actorUserId = userId)
+                                                                    } catch (e: CancellationException) {
+                                                                        throw e
+                                                                    } catch (e: Exception) {
+                                                                        Toast.makeText(context, e.localizedMessage ?: "Error withdrawing offer", Toast.LENGTH_SHORT).show()
+                                                                    } finally {
+                                                                        processingOfferId = null
+                                                                    }
+                                                                }
+                                                            },
+                                                            enabled = !isProcessing,
+                                                            modifier = Modifier.heightIn(min = 48.dp),
+                                                            shape = RoundedCornerShape(10.dp)
+                                                        ) {
+                                                            Text(
+                                                                when (currentLanguage) {
+                                                                    AppLanguage.BENGALI -> "অফার প্রত্যাহার"
+                                                                    AppLanguage.HINDI -> "प्रस्ताव वापस लें"
+                                                                    AppLanguage.ENGLISH -> "Withdraw Offer"
+                                                                }
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Text(
+                                                            text = when (currentLanguage) {
+                                                                AppLanguage.BENGALI -> "অবস্থা: ${localizeMarketplaceStatus(offer.status, currentLanguage)}"
+                                                                AppLanguage.HINDI -> "स्थिति: ${localizeMarketplaceStatus(offer.status, currentLanguage)}"
+                                                                AppLanguage.ENGLISH -> "Status: ${localizeMarketplaceStatus(offer.status, currentLanguage)}"
+                                                            },
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (offer.status == "ACCEPTED") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                                        )
                                                     }
-                                                } else {
-                                                    Text(
-                                                        text = when (currentLanguage) {
-                                                            AppLanguage.BENGALI -> "অবস্থা: ${localizeMarketplaceStatus(offer.status, currentLanguage)}"
-                                                            AppLanguage.HINDI -> "स्थिति: ${localizeMarketplaceStatus(offer.status, currentLanguage)}"
-                                                            AppLanguage.ENGLISH -> "Status: ${localizeMarketplaceStatus(offer.status, currentLanguage)}"
-                                                        },
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (offer.status == "ACCEPTED") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                                                    )
+
+                                                    if (counterpartyId.isNotBlank() && counterpartyId != userId) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                onOpenConnectChat(
+                                                                    counterpartyId,
+                                                                    counterpartyName,
+                                                                    counterpartyRole,
+                                                                    ConnectContextType.CROP_LISTING,
+                                                                    offer.listingId,
+                                                                    matchedListing?.let { localizeProduceName(it.product, currentLanguage) } ?: ""
+                                                                )
+                                                            },
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("offer_chat_btn_${offer.id}"),
+                                                            shape = RoundedCornerShape(10.dp)
+                                                        ) {
+                                                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text(
+                                                                when (currentLanguage) {
+                                                                    AppLanguage.BENGALI -> "চ্যাট"
+                                                                    AppLanguage.HINDI -> "चैट"
+                                                                    AppLanguage.ENGLISH -> "Chat"
+                                                                }
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -903,8 +1111,22 @@ fun MarketplaceScreen(
                                     items(orders) { ord ->
                                         val ordUnit = localizeUnit(ord.unit, currentLanguage)
                                         val ordProduct = localizeProduceName(ord.product, currentLanguage)
+                                        val isFarmerOrder = ord.farmerId == userId
+                                        val counterpartyId = if (isFarmerOrder) ord.buyerId else ord.farmerId
+                                        val counterpartyName = if (isFarmerOrder) {
+                                            ord.buyerName.ifBlank { "Buyer" }
+                                        } else {
+                                            ord.farmerName.ifBlank { "Farmer" }
+                                        }
+                                        val counterpartyRole = if (isFarmerOrder) {
+                                            AppUserRole.CROP_BUYER.getLabel(currentLanguage)
+                                        } else {
+                                            AppUserRole.FARMER_CUSTOMER.getLabel(currentLanguage)
+                                        }
                                         Card(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("crop_order_card_${ord.id}"),
                                             shape = RoundedCornerShape(16.dp),
                                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                             elevation = CardDefaults.cardElevation(defaultElevation = 2.5.dp)
@@ -927,14 +1149,14 @@ fun MarketplaceScreen(
                                                     )
                                                     Surface(
                                                         shape = RoundedCornerShape(6.dp),
-                                                        color = MaterialTheme.colorScheme.primaryContainer
+                                                        color = if (ord.status == "DISPUTED") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
                                                     ) {
                                                         Text(
                                                             text = localizeMarketplaceStatus(ord.status, currentLanguage),
                                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                             fontWeight = FontWeight.Bold,
                                                             fontSize = 12.sp,
-                                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                            color = if (ord.status == "DISPUTED") MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
                                                         )
                                                     }
                                                 }
@@ -948,6 +1170,13 @@ fun MarketplaceScreen(
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.onSurface
                                                 )
+                                                if (counterpartyName.isNotBlank()) {
+                                                    Text(
+                                                        text = "${if (isFarmerOrder) "Buyer" else "Farmer"}: $counterpartyName",
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                                 Text(
                                                     text = when (currentLanguage) {
                                                         AppLanguage.BENGALI -> "নির্ধারিত দর: ₹${ord.agreedPricePerUnit} / $ordUnit"
@@ -967,6 +1196,13 @@ fun MarketplaceScreen(
                                                     fontSize = 18.sp,
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
+                                                if (ord.disputeReason.isNotBlank()) {
+                                                    Text(
+                                                        text = "Dispute: ${ord.disputeReason}",
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
                                                 Text(
                                                     text = when (currentLanguage) {
                                                         AppLanguage.BENGALI -> "পেমেন্ট মোড: ক্যাশ অন ডেলিভারি / ইউপিআই"
@@ -976,6 +1212,107 @@ fun MarketplaceScreen(
                                                     fontSize = 12.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (ord.status == "CONFIRMED" && isFarmerOrder) {
+                                                        Button(
+                                                            onClick = {
+                                                                coroutineScope.launch {
+                                                                    runCatching { repository.updateCropOrderStatus(ord.id, "READY_FOR_PICKUP") }
+                                                                        .onFailure { Toast.makeText(context, it.localizedMessage ?: "Failed", Toast.LENGTH_SHORT).show() }
+                                                                }
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary, contentColor = Color.White),
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            modifier = Modifier.heightIn(min = 48.dp)
+                                                        ) {
+                                                            Text(localizeMarketplaceStatus("READY_FOR_PICKUP", currentLanguage), fontSize = 12.sp)
+                                                        }
+                                                    } else if (ord.status == "READY_FOR_PICKUP") {
+                                                        Button(
+                                                            onClick = {
+                                                                coroutineScope.launch {
+                                                                    runCatching { repository.updateCropOrderStatus(ord.id, "PICKED_UP") }
+                                                                        .onFailure { Toast.makeText(context, it.localizedMessage ?: "Failed", Toast.LENGTH_SHORT).show() }
+                                                                }
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary, contentColor = Color.White),
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            modifier = Modifier.heightIn(min = 48.dp)
+                                                        ) {
+                                                            Text(localizeMarketplaceStatus("PICKED_UP", currentLanguage), fontSize = 12.sp)
+                                                        }
+                                                    } else if (ord.status == "PICKED_UP" || ord.status == "DELIVERED") {
+                                                        Button(
+                                                            onClick = {
+                                                                coroutineScope.launch {
+                                                                    runCatching { repository.updateCropOrderStatus(ord.id, "COMPLETED") }
+                                                                        .onFailure { Toast.makeText(context, it.localizedMessage ?: "Failed", Toast.LENGTH_SHORT).show() }
+                                                                }
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary, contentColor = Color.White),
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            modifier = Modifier.heightIn(min = 48.dp)
+                                                        ) {
+                                                            Text(localizeMarketplaceStatus("COMPLETED", currentLanguage), fontSize = 12.sp)
+                                                        }
+                                                    }
+
+                                                    if (counterpartyId.isNotBlank() && counterpartyId != userId) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                onOpenConnectChat(
+                                                                    counterpartyId,
+                                                                    counterpartyName,
+                                                                    counterpartyRole,
+                                                                    ConnectContextType.CROP_ORDER,
+                                                                    ord.id,
+                                                                    ordProduct
+                                                                )
+                                                            },
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("crop_order_chat_btn_${ord.id}")
+                                                        ) {
+                                                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text(
+                                                                when (currentLanguage) {
+                                                                    AppLanguage.BENGALI -> "চ্যাট"
+                                                                    AppLanguage.HINDI -> "चैट"
+                                                                    AppLanguage.ENGLISH -> "Chat"
+                                                                },
+                                                                fontSize = 12.sp
+                                                            )
+                                                        }
+                                                    }
+
+                                                    if (ord.status != "COMPLETED" && ord.status != "DISPUTED") {
+                                                        OutlinedButton(
+                                                            onClick = { disputingCropOrder = ord },
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("crop_order_dispute_btn_${ord.id}")
+                                                        ) {
+                                                            Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text(
+                                                                when (currentLanguage) {
+                                                                    AppLanguage.BENGALI -> "অভিযোগ"
+                                                                    AppLanguage.HINDI -> "विवाद दर्ज"
+                                                                    AppLanguage.ENGLISH -> "Dispute"
+                                                                },
+                                                                fontSize = 12.sp
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1026,6 +1363,7 @@ fun MarketplaceScreen(
             }
             val isSuspended = (prod.sellerUserId in suspendedSellerIds) || (prod.nurseryId in suspendedSellerIds)
             val isVerifiedSeller = !isSuspended && (matchedApp?.status == NurseryApplicationStatus.APPROVED.code)
+            val canChatSeller = !isSuspended && prod.sellerUserId.isNotBlank() && prod.sellerUserId != userId
             SellerProfileDialog(
                 product = prod,
                 isVerifiedSeller = isVerifiedSeller,
@@ -1034,6 +1372,18 @@ fun MarketplaceScreen(
                     matchedApp?.businessPhone?.ifBlank { matchedApp.mobileNumber }?.ifBlank { null }
                 } else null,
                 currentLanguage = currentLanguage,
+                canChatSeller = canChatSeller,
+                onChatSeller = {
+                    viewingSellerProfile = null
+                    onOpenConnectChat(
+                        prod.sellerUserId,
+                        prod.getDisplayNurseryName(currentLanguage),
+                        AppUserRole.NURSERY_SELLER.getLabel(currentLanguage),
+                        ConnectContextType.NURSERY_PRODUCT,
+                        prod.id,
+                        prod.getDisplayName(currentLanguage)
+                    )
+                },
                 onReportClick = {
                     viewingSellerProfile = null
                     reportingProduct = prod
@@ -1066,6 +1416,112 @@ fun MarketplaceScreen(
                             Toast.LENGTH_LONG
                         ).show()
                         reportingProduct = null
+                    }
+                }
+            )
+        }
+
+        makingOfferListing?.let { listing ->
+            val session = remember { UserSessionManager.getSession(context) }
+            MakeCropOfferDialog(
+                listing = listing,
+                buyerNameDefault = farmerName,
+                buyerPhoneDefault = session?.phone.orEmpty(),
+                currentLanguage = currentLanguage,
+                onDismiss = { makingOfferListing = null },
+                onSubmit = { rate, buyerType, phone, notes ->
+                    coroutineScope.launch {
+                        runCatching {
+                            repository.createBuyerOffer(
+                                BuyerOffer(
+                                    listingId = listing.id,
+                                    farmerId = listing.farmerId,
+                                    buyerId = userId,
+                                    buyerName = farmerName.ifBlank { "Crop Buyer" },
+                                    buyerType = buyerType,
+                                    buyerPhone = phone,
+                                    offeredPricePerUnit = rate,
+                                    notes = notes
+                                )
+                            )
+                        }.onSuccess {
+                            Toast.makeText(
+                                context,
+                                when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "মূল্য প্রস্তাব পাঠানো হয়েছে"
+                                    AppLanguage.HINDI -> "मूल्य प्रस्ताव भेजा गया"
+                                    AppLanguage.ENGLISH -> "Offer submitted to farmer"
+                                },
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            makingOfferListing = null
+                            selectedTab = 2
+                        }.onFailure { e ->
+                            Toast.makeText(context, e.localizedMessage ?: "Failed to submit offer", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+        }
+
+        counteringOffer?.let { targetOffer ->
+            CounterOfferDialog(
+                offer = targetOffer,
+                currentLanguage = currentLanguage,
+                onDismiss = { counteringOffer = null },
+                onSubmit = { counterRate ->
+                    coroutineScope.launch {
+                        runCatching {
+                            repository.updateOfferStatus(
+                                offerId = targetOffer.id,
+                                newStatus = "COUNTERED",
+                                counterPrice = counterRate,
+                                actorUserId = userId
+                            )
+                        }.onSuccess {
+                            counteringOffer = null
+                        }.onFailure { e ->
+                            Toast.makeText(context, e.localizedMessage ?: "Counter failed", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+        }
+
+        disputingCropOrder?.let { targetOrder ->
+            CropOrderDisputeDialog(
+                order = targetOrder,
+                currentLanguage = currentLanguage,
+                onDismiss = { disputingCropOrder = null },
+                onSubmit = { reason ->
+                    coroutineScope.launch {
+                        val counterparty = if (targetOrder.farmerId == userId) targetOrder.buyerId else targetOrder.farmerId
+                        runCatching {
+                            repository.updateCropOrderStatus(targetOrder.id, "DISPUTED", reason)
+                            trustRepo.submitFraudReport(
+                                targetType = FraudTargetType.ORDER,
+                                targetId = targetOrder.id,
+                                targetName = "Crop Order #${targetOrder.id.take(8).uppercase()} (${targetOrder.product})",
+                                sellerUserId = counterparty,
+                                reasonCode = FraudReasonCode.OTHER,
+                                description = reason,
+                                reporterUserId = userId,
+                                reporterName = farmerName
+                            )
+                        }.onSuccess {
+                            Toast.makeText(
+                                context,
+                                when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "অভিযোগ নথিভুক্ত হয়েছে"
+                                    AppLanguage.HINDI -> "विवाद दर्ज हो गया है"
+                                    AppLanguage.ENGLISH -> "Dispute recorded for review"
+                                },
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            disputingCropOrder = null
+                        }.onFailure { e ->
+                            Toast.makeText(context, e.localizedMessage ?: "Failed to record dispute", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             )
@@ -1412,6 +1868,10 @@ fun NurseryCustomerMarketplaceView(
     nurseryApps: List<NurseryApplication> = emptyList(),
     suspendedSellerIds: Set<String> = emptySet(),
     currentLanguage: AppLanguage,
+    cartItemCount: Int = 0,
+    onOpenNurseryHubCart: () -> Unit = {},
+    onOpenNurseryOrdersTracking: () -> Unit = {},
+    onAddToCart: (NurseryProduct) -> Unit = {},
     onOrderClick: (NurseryProduct) -> Unit,
     onProfileClick: (NurseryProduct) -> Unit,
     onReportClick: (NurseryProduct) -> Unit = {}
@@ -1445,6 +1905,49 @@ fun NurseryCustomerMarketplaceView(
         ) {
             item {
                 AntiFraudWarningBanner(language = currentLanguage)
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onOpenNurseryHubCart,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("marketplace_nursery_hub_cart_btn"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (cartItemCount > 0) "${L10n.t("nursery_cart_title", currentLanguage)} ($cartItemCount)"
+                            else L10n.t("nursery_cart_title", currentLanguage),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenNurseryOrdersTracking,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("marketplace_nursery_tracking_btn"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = L10n.t("nursery_tab_my_orders", currentLanguage),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             // Search & Category Filters
@@ -1546,6 +2049,7 @@ fun NurseryCustomerMarketplaceView(
                         hasVerifiedPhone = !verifiedPhone.isNullOrBlank(),
                         hasVerifiedWhatsapp = !verifiedWhatsapp.isNullOrBlank(),
                         currentLanguage = currentLanguage,
+                        onAddToCart = { onAddToCart(prod) },
                         onOrder = { onOrderClick(prod) },
                         onProfile = { onProfileClick(prod) },
                         onReport = { onReportClick(prod) },
@@ -1591,6 +2095,7 @@ fun CustomerNurseryProductCard(
     hasVerifiedPhone: Boolean = false,
     hasVerifiedWhatsapp: Boolean = false,
     currentLanguage: AppLanguage,
+    onAddToCart: () -> Unit = {},
     onOrder: () -> Unit,
     onProfile: () -> Unit,
     onReport: () -> Unit = {},
@@ -1752,20 +2257,31 @@ fun CustomerNurseryProductCard(
             // Action Buttons (Direct Order, WhatsApp, Call)
             if (isNarrow) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onOrder,
-                        enabled = inStock,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(L10n.t("btn_order_now", currentLanguage), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onAddToCart,
+                            enabled = inStock,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(L10n.t("nursery_add_to_cart", currentLanguage), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = onOrder,
+                            enabled = inStock,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(L10n.t("btn_order_now", currentLanguage), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1812,10 +2328,19 @@ fun CustomerNurseryProductCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    OutlinedButton(
+                        onClick = onAddToCart,
+                        enabled = inStock,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                    ) {
+                        Text(L10n.t("nursery_add_to_cart", currentLanguage), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                     Button(
                         onClick = onOrder,
                         enabled = inStock,
-                        modifier = Modifier.weight(1.2f).heightIn(min = 48.dp),
+                        modifier = Modifier.weight(1.1f).heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = Color.White
@@ -2124,6 +2649,8 @@ fun SellerProfileDialog(
     isSuspended: Boolean = false,
     verifiedPhone: String? = null,
     currentLanguage: AppLanguage,
+    canChatSeller: Boolean = false,
+    onChatSeller: () -> Unit = {},
     onReportClick: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -2222,6 +2749,31 @@ fun SellerProfileDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
+                if (canChatSeller) {
+                    Button(
+                        onClick = onChatSeller,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("seller_profile_chat_btn"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AgriGreenPrimary,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "বিক্রেতার সাথে চ্যাট করুন"
+                                AppLanguage.HINDI -> "विक्रेता से चैट करें"
+                                AppLanguage.ENGLISH -> "Chat with Seller"
+                            }
+                        )
+                    }
+                }
+
                 OutlinedButton(
                     onClick = onReportClick,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -2244,6 +2796,282 @@ fun SellerProfileDialog(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(L10n.t("btn_close", currentLanguage))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MakeCropOfferDialog(
+    listing: ProduceListing,
+    buyerNameDefault: String,
+    buyerPhoneDefault: String,
+    currentLanguage: AppLanguage,
+    onDismiss: () -> Unit,
+    onSubmit: (rate: Double, buyerType: String, phone: String, notes: String) -> Unit
+) {
+    val context = LocalContext.current
+    var rateText by remember { mutableStateOf(listing.expectedPricePerUnit.toInt().toString()) }
+    var isWholesaler by remember { mutableStateOf(true) }
+    var phone by remember { mutableStateOf(buyerPhoneDefault) }
+    var notes by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = when (currentLanguage) {
+                        AppLanguage.BENGALI -> "ফসল ক্রয় প্রস্তাব পাঠান"
+                        AppLanguage.HINDI -> "फसल खरीद प्रस्ताव भेजें"
+                        AppLanguage.ENGLISH -> "Submit Crop Purchase Offer"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "${localizeProduceName(listing.product, currentLanguage)} • ${listing.quantity} ${localizeUnit(listing.unit, currentLanguage)} • ${listing.farmerName.ifBlank { buyerNameDefault }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = isWholesaler,
+                        onClick = { isWholesaler = true },
+                        label = { Text("Wholesaler") },
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    )
+                    FilterChip(
+                        selected = !isWholesaler,
+                        onClick = { isWholesaler = false },
+                        label = { Text("Retail Buyer") },
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    )
+                }
+                OutlinedTextField(
+                    value = rateText,
+                    onValueChange = { rateText = it },
+                    label = {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "আপনার প্রস্তাবিত দর (₹/${localizeUnit(listing.unit, currentLanguage)})"
+                                AppLanguage.HINDI -> "आपका प्रस्तावित भाव (₹/${localizeUnit(listing.unit, currentLanguage)})"
+                                AppLanguage.ENGLISH -> "Your Offer Rate (₹/${localizeUnit(listing.unit, currentLanguage)})"
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("offer_rate_input")
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Phone / WhatsApp") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "মন্তব্য / পিকআপ নোট"
+                                AppLanguage.HINDI -> "टिप्पणी / पिकअप नोट"
+                                AppLanguage.ENGLISH -> "Pickup / quality notes (optional)"
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) {
+                        Text(L10n.t("btn_close", currentLanguage))
+                    }
+                    Button(
+                        onClick = {
+                            val parsed = rateText.toLocalizedDoubleOrNull()
+                            if (parsed == null || parsed <= 0.0) {
+                                Toast.makeText(context, "Enter a valid rate", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            val bType = if (isWholesaler) "Wholesaler (আড়তদার)" else "Retail Buyer"
+                            onSubmit(parsed, bType, phone.trim(), notes.trim())
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary, contentColor = Color.White),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("submit_crop_offer_btn")
+                    ) {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "প্রস্তাব পাঠান"
+                                AppLanguage.HINDI -> "प्रस्ताव भेजें"
+                                AppLanguage.ENGLISH -> "Send Offer"
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CounterOfferDialog(
+    offer: BuyerOffer,
+    currentLanguage: AppLanguage,
+    onDismiss: () -> Unit,
+    onSubmit: (Double) -> Unit
+) {
+    val context = LocalContext.current
+    val baseRate = offer.counterPricePerUnit ?: offer.offeredPricePerUnit
+    var rateText by remember { mutableStateOf((baseRate + 2.0).toInt().toString()) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = when (currentLanguage) {
+                        AppLanguage.BENGALI -> "পাল্টা দাম প্রস্তাব করুন"
+                        AppLanguage.HINDI -> "जवाबी दर प्रस्तावित करें"
+                        AppLanguage.ENGLISH -> "Propose Counter Rate"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                OutlinedTextField(
+                    value = rateText,
+                    onValueChange = { rateText = it },
+                    label = { Text("Counter Rate (₹ / unit)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("counter_rate_input")
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) {
+                        Text(L10n.t("btn_close", currentLanguage))
+                    }
+                    Button(
+                        onClick = {
+                            val parsed = rateText.toLocalizedDoubleOrNull()
+                            if (parsed == null || parsed <= 0.0) {
+                                Toast.makeText(context, "Enter a valid rate", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            onSubmit(parsed)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary, contentColor = Color.White),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("submit_counter_rate_btn")
+                    ) {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "পাঠান"
+                                AppLanguage.HINDI -> "भेजें"
+                                AppLanguage.ENGLISH -> "Send Counter"
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CropOrderDisputeDialog(
+    order: Order,
+    currentLanguage: AppLanguage,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var reason by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = when (currentLanguage) {
+                        AppLanguage.BENGALI -> "অর্ডার #${order.id.take(8).uppercase()} — অভিযোগ"
+                        AppLanguage.HINDI -> "ऑर्डर #${order.id.take(8).uppercase()} — विवाद"
+                        AppLanguage.ENGLISH -> "Dispute Order #${order.id.take(8).uppercase()}"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "সমস্যার বিবরণ লিখুন *"
+                                AppLanguage.HINDI -> "समस्या का विवरण लिखें *"
+                                AppLanguage.ENGLISH -> "Describe quality, weight or payment issue *"
+                            }
+                        )
+                    },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth().testTag("crop_order_dispute_input")
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) {
+                        Text(L10n.t("btn_close", currentLanguage))
+                    }
+                    Button(
+                        onClick = {
+                            if (reason.trim().length < 5) {
+                                Toast.makeText(context, "Please describe the issue", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            onSubmit(reason.trim())
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("submit_crop_dispute_btn")
+                    ) {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "জমা দিন"
+                                AppLanguage.HINDI -> "दर्ज करें"
+                                AppLanguage.ENGLISH -> "Submit Dispute"
+                            }
+                        )
+                    }
                 }
             }
         }

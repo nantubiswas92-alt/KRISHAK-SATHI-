@@ -94,9 +94,11 @@ object AgriKnowledgeEngine {
 
         // Match GovernmentSchemesCatalog if query touches schemes/subsidy/insurance/loan
         val schemeQueryKeywords = listOf(
-            "scheme", "yojana", "kisan", "bandhu", "insurance", "bima", "bsb", "pmfby", "kcc", "loan", "subsidy", "pension",
-            "প্রকল্প", "যোজনা", "কৃষক বন্ধু", "বীমা", "লোন", "ঋণ", "ভর্তুকি",
-            "योजना", "बीमा", "ऋण", "केसीसी", "सब्सिडी", "किसान"
+            "scheme", "yojana", "kisan", "pm-kisan", "pm kisan", "pm-kusum", "kusum", "solar",
+            "soil health", "smam", "wbfms", "bandhu", "insurance", "bima", "bsb", "pmfby",
+            "kcc", "loan", "subsidy", "pension",
+            "প্রকল্প", "যোজনা", "কৃষক বন্ধু", "বীমা", "লোন", "ঋণ", "ভর্তুকি", "সোলার", "সয়েল হেলথ", "পিএম কিষান",
+            "योजना", "बीमा", "ऋण", "केसीसी", "सब्सिडी", "किसान", "सोलर", "कुसुम", "मृदा स्वास्थ्य"
         )
         val matchedSchemes = if (schemeQueryKeywords.any { normalizedQuery.contains(it) }) {
             GovernmentSchemesCatalog.allSchemes.filter { scheme ->
@@ -154,6 +156,9 @@ object AgriKnowledgeEngine {
                     verifiedDate = scheme.lastVerifiedDate
                 )
             }
+        }
+        if (matchedSchemes.isNotEmpty()) {
+            promptBuilder.append("- STRICT SCHEME RULE: NEVER promise approval or exact payout eligibility, NEVER ask the farmer for Aadhaar, OTP, or bank details, and tell the farmer to verify latest guidelines on the official .gov.in / .nic.in portal or CSC/KVK.\n")
         }
 
         return RagRetrievalResult(

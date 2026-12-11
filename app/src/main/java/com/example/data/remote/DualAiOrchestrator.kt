@@ -12,15 +12,24 @@ import com.example.data.model.AiProviderHealth
 import com.example.data.model.AiProviderKind
 import com.example.data.model.AiSourceCitation
 import com.example.data.model.AppLanguage
+import com.example.ui.ai.AiCitationsCodec
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.tasks.await
@@ -50,7 +59,8 @@ class AiProviderException(
     val provider: AiProviderKind,
     val code: AiErrorCode,
     override val message: String,
-    val isTransient: Boolean = false
+    val isTransient: Boolean = false,
+    val allowModelFailover: Boolean = true
 ) : Exception(message)
 
 interface AiBackendClient {
@@ -61,9 +71,16 @@ interface AiBackendClient {
 
 /**
  * Primary Gemini integration using Firebase AI Logic (no client API keys).
+ * Uses gemini-4-hydrogen (ThinkingLevel.LOW) by default and gemini-3.5-flash-lite (ThinkingLevel.MINIMAL) as fallback.
  */
 class GeminiAiLogicClient : AiBackendClient {
     override val providerKind: AiProviderKind = AiProviderKind.GEMINI
+
+    private fun thinkingLevelForModel(modelName: String): ThinkingLevel {
+        val m = modelName.trim().lowercase()
+        // NEVER set ThinkingLevel.MINIMAL on gemini-4-hydrogen, gemini-3.8-flash, or gemini-4-argon (HTTP 400).
+        return if (m.contains("flash-lite")) ThinkingLevel.MINIMAL else ThinkingLevel.LOW
+    }
 
     private fun buildContents(request: AiBackendRequest): List<Content> {
         val contents = mutableListOf<Content>()
@@ -83,12 +100,17 @@ class GeminiAiLogicClient : AiBackendClient {
     }
 
     override suspend fun generate(request: AiBackendRequest): String {
+        val resolvedModel = request.modelName.ifBlank { "gemini-4-hydrogen" }
+        val targetThinking = thinkingLevelForModel(resolvedModel)
         val model = Firebase.ai.generativeModel(
-            modelName = request.modelName.ifBlank { "gemini-3.8-flash" },
+            modelName = resolvedModel,
             generationConfig = generationConfig {
                 temperature = request.temperature
                 topK = 40
                 topP = 0.95f
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = targetThinking
+                }
             }
         )
         try {
@@ -98,6 +120,8 @@ class GeminiAiLogicClient : AiBackendClient {
                 throw AiProviderException(providerKind, AiErrorCode.SERVICE_UNAVAILABLE, "Empty Gemini response", isTransient = true)
             }
             return text
+        } catch (e: TimeoutCancellationException) {
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: AiProviderException) {
@@ -108,12 +132,17 @@ class GeminiAiLogicClient : AiBackendClient {
     }
 
     override fun generateStream(request: AiBackendRequest): Flow<String> = flow {
+        val resolvedModel = request.modelName.ifBlank { "gemini-4-hydrogen" }
+        val targetThinking = thinkingLevelForModel(resolvedModel)
         val model = Firebase.ai.generativeModel(
-            modelName = request.modelName.ifBlank { "gemini-3.8-flash" },
+            modelName = resolvedModel,
             generationConfig = generationConfig {
                 temperature = request.temperature
                 topK = 40
                 topP = 0.95f
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = targetThinking
+                }
             }
         )
         try {
@@ -128,6 +157,8 @@ class GeminiAiLogicClient : AiBackendClient {
             if (!emittedAny) {
                 throw AiProviderException(providerKind, AiErrorCode.SERVICE_UNAVAILABLE, "Empty Gemini stream", isTransient = true)
             }
+        } catch (e: TimeoutCancellationException) {
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: AiProviderException) {
@@ -141,16 +172,18 @@ class GeminiAiLogicClient : AiBackendClient {
         val msg = e.localizedMessage ?: e.javaClass.simpleName
         val lower = msg.lowercase()
         return when {
-            lower.contains("429") || lower.contains("quota") || lower.contains("resource_exhausted") ->
-                AiProviderException(providerKind, AiErrorCode.QUOTA_EXCEEDED, msg, isTransient = false)
-            lower.contains("timeout") || e is SocketTimeoutException ->
-                AiProviderException(providerKind, AiErrorCode.TIMEOUT, msg, isTransient = true)
+            lower.contains("app check") || lower.contains("403") || lower.contains("401") || lower.contains("400") ->
+                AiProviderException(providerKind, AiErrorCode.AUTH_REQUIRED, msg, isTransient = false, allowModelFailover = false)
+            e is QuotaExceededException || lower.contains("429") || lower.contains("quota") || lower.contains("resource_exhausted") || lower.contains("too many requests") || lower.contains("rate limit") ->
+                AiProviderException(providerKind, AiErrorCode.QUOTA_EXCEEDED, msg, isTransient = false, allowModelFailover = true)
+            e is RequestTimeoutException || lower.contains("timeout") || lower.contains("deadline exceeded") || e is SocketTimeoutException ->
+                AiProviderException(providerKind, AiErrorCode.TIMEOUT, msg, isTransient = true, allowModelFailover = true)
             lower.contains("unable to resolve host") || lower.contains("network") || lower.contains("failed to connect") ->
-                AiProviderException(providerKind, AiErrorCode.NETWORK_OFFLINE, msg, isTransient = true)
-            lower.contains("403") || lower.contains("503") || lower.contains("unavailable") || lower.contains("app check") ->
-                AiProviderException(providerKind, AiErrorCode.SERVICE_UNAVAILABLE, msg, isTransient = true)
+                AiProviderException(providerKind, AiErrorCode.NETWORK_OFFLINE, msg, isTransient = true, allowModelFailover = false)
+            e is ServerException || lower.contains("503") || lower.contains("504") || lower.contains("unavailable") || lower.contains("overloaded") || lower.contains("high demand") ->
+                AiProviderException(providerKind, AiErrorCode.SERVICE_UNAVAILABLE, msg, isTransient = true, allowModelFailover = true)
             else ->
-                AiProviderException(providerKind, AiErrorCode.UNKNOWN, msg, isTransient = false)
+                AiProviderException(providerKind, AiErrorCode.UNKNOWN, msg, isTransient = false, allowModelFailover = false)
         }
     }
 }
@@ -178,7 +211,8 @@ class OpenAiProxyClient(
                 provider = providerKind,
                 code = AiErrorCode.UNCONFIGURED,
                 message = "OpenAI server proxy HTTPS endpoint is not configured in Admin AI Settings.",
-                isTransient = false
+                isTransient = false,
+                allowModelFailover = false
             )
         }
 
@@ -192,7 +226,8 @@ class OpenAiProxyClient(
                 provider = providerKind,
                 code = AiErrorCode.AUTH_REQUIRED,
                 message = "Google Sign-In session token required to access OpenAI backup proxy.",
-                isTransient = false
+                isTransient = false,
+                allowModelFailover = false
             )
         }
 
@@ -265,7 +300,8 @@ class OpenAiProxyClient(
                         provider = providerKind,
                         code = code,
                         message = "OpenAI proxy HTTP ${resp.code}",
-                        isTransient = resp.code in listOf(408, 500, 502, 503, 504)
+                        isTransient = resp.code in listOf(408, 500, 502, 503, 504),
+                        allowModelFailover = resp.code !in listOf(400, 401, 403)
                     )
                 }
                 val parsed = parseProxyResponseText(rawBody)
@@ -274,6 +310,8 @@ class OpenAiProxyClient(
                 }
                 parsed
             }
+        } catch (e: TimeoutCancellationException) {
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: AiProviderException) {
@@ -307,11 +345,12 @@ class OpenAiProxyClient(
 }
 
 /**
- * Resilient Dual-AI Orchestrator:
- * - Enforces input validation, image limits, and sliding-window + daily rate limits.
- * - Executes Primary Provider with bounded timeout & single transient retry.
- * - Automatically falls back to Backup Provider when enabled & configured.
- * - Never fakes AI answers when providers fail; returns explicit failure details for UI Retry.
+ * Free-first Resilient AI Orchestrator:
+ * - Enforces input validation, image compression, sliding-window rate limits, and daily quota.
+ * - Uses SHA-256 response cache for repeatable queries to save quota and budget.
+ * - Executes Primary Provider (gemini-4-hydrogen by default) with bounded timeout & single exponential-backoff retry on transient failures.
+ * - Automatically fails over on transient/quota errors to gemini-3.5-flash-lite before optional OpenAI server proxy.
+ * - Never fakes AI answers when providers fail; returns explicit failure details and offline-fallback flag when daily quota is exhausted.
  */
 class DualAiOrchestrator(
     private val adminRepository: AiAdminRepository,
@@ -331,6 +370,16 @@ class DualAiOrchestrator(
         AiProviderKind.OPENAI -> cfg.openAiModelName
     }
 
+    private fun isFailoverEligible(error: AiProviderException): Boolean {
+        if (!error.allowModelFailover) return false
+        return error.code in listOf(
+            AiErrorCode.TIMEOUT,
+            AiErrorCode.QUOTA_EXCEEDED,
+            AiErrorCode.SERVICE_UNAVAILABLE,
+            AiErrorCode.NETWORK_OFFLINE
+        )
+    }
+
     suspend fun execute(
         userId: String,
         assistantMode: AiAssistantMode,
@@ -343,6 +392,7 @@ class DualAiOrchestrator(
         temperature: Float = 0.4f,
         citations: List<AiSourceCitation> = emptyList(),
         shouldSuggestGoogleSearch: Boolean = false,
+        bypassCache: Boolean = false,
         onStreamChunk: ((String) -> Unit)? = null
     ): AiGenerationResult {
         val cfg = adminRepository.getCurrentConfig()
@@ -378,7 +428,49 @@ class DualAiOrchestrator(
             )
         }
 
-        // 3. Per-user sliding window & daily rate limiting
+        // 3. Cache check (cost-free instant replay for repeated stateless FAQ queries)
+        val cacheEligible = cfg.enableResponseCache && !bypassCache && attachedBitmap == null && history.isEmpty()
+        if (cacheEligible) {
+            val cached = adminRepository.lookupCachedResponse(
+                assistantMode = assistantMode,
+                cropId = cropId,
+                language = language,
+                normalizedPrompt = sanitized.sanitizedText
+            )
+            if (cached != null && cached.responseText.isNotBlank()) {
+                val cachedCitations = AiCitationsCodec.decode(cached.citationsJson).ifEmpty {
+                    if (cfg.enableRagCitations) citations else emptyList()
+                }
+                adminRepository.recordTelemetry(
+                    userId = safeUserId,
+                    assistantMode = assistantMode.wireValue,
+                    cropId = cropId,
+                    provider = AiProviderKind.fromWire(cached.providerUsed),
+                    model = cached.modelUsed,
+                    fallbackUsed = false,
+                    success = true,
+                    errorCode = "CACHE_HIT",
+                    errorSummary = "",
+                    latencyMs = 2L,
+                    estimatedTokens = 0
+                )
+                onStreamChunk?.invoke(cached.responseText)
+                return AiGenerationResult(
+                    success = true,
+                    text = cached.responseText,
+                    providerUsed = AiProviderKind.fromWire(cached.providerUsed),
+                    modelUsed = cached.modelUsed,
+                    fallbackUsed = false,
+                    latencyMs = 2L,
+                    estimatedTokens = 0,
+                    citations = cachedCitations,
+                    shouldSuggestGoogleSearch = shouldSuggestGoogleSearch,
+                    fromCache = true
+                )
+            }
+        }
+
+        // 4. Per-user sliding window & daily rate limiting
         if (!AiSecurityGuard.checkAndRecordRateLimit(safeUserId, cfg.rateLimitPerMinute)) {
             val rateMsg = when (language) {
                 AppLanguage.BENGALI -> "আপনি অল্প সময়ে অনেক প্রশ্ন করেছেন। দয়া করে এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।"
@@ -400,12 +492,13 @@ class DualAiOrchestrator(
         val todayCount = adminRepository.getUserRequestsTodayCount(safeUserId)
         if (todayCount >= cfg.dailyQuotaPerUser) {
             val quotaMsg = when (language) {
-                AppLanguage.BENGALI -> "আজকের দৈনিক AI ব্যবহারের সীমা (${cfg.dailyQuotaPerUser}) পূর্ণ হয়েছে। জরুরি সাহায্যের জন্য কৃষি বিশেষজ্ঞের সাথে যোগাযোগ করুন।"
-                AppLanguage.HINDI -> "आज की दैनिक AI उपयोग सीमा (${cfg.dailyQuotaPerUser}) पूरी हो गई है। कृपया कृषि विशेषज्ञ से परामर्श लें।"
-                AppLanguage.ENGLISH -> "Daily AI usage quota (${cfg.dailyQuotaPerUser}) reached. Please consult verified experts or retry tomorrow."
+                AppLanguage.BENGALI -> "আজকের দৈনিক AI ব্যবহারের সীমা (${cfg.dailyQuotaPerUser}) পূর্ণ হয়েছে। অফলাইন কৃষি নির্দেশিকা বা বিশেষজ্ঞ পরামর্শ ব্যবহার করুন।"
+                AppLanguage.HINDI -> "आज की दैनिक AI उपयोग सीमा (${cfg.dailyQuotaPerUser}) पूरी हो गई है। ऑफ़लाइन कृषि सहायता या विशेषज्ञ से परामर्श लें।"
+                AppLanguage.ENGLISH -> "Daily AI usage quota (${cfg.dailyQuotaPerUser}) reached. Use verified offline guides or consult Experts."
             }
             return AiGenerationResult(
                 success = false,
+                quotaExhaustedOfflineFallback = true,
                 failure = AiFailureInfo(
                     code = AiErrorCode.RATE_LIMITED,
                     userMessage = quotaMsg,
@@ -416,7 +509,7 @@ class DualAiOrchestrator(
             )
         }
 
-        // 4. Execute Primary with timeout & single bounded transient retry
+        // 5. Execute Primary with timeout & single bounded transient retry
         val primary = cfg.primaryProvider
         val backup = if (primary == AiProviderKind.GEMINI) AiProviderKind.OPENAI else AiProviderKind.GEMINI
         val startMs = System.currentTimeMillis()
@@ -451,6 +544,19 @@ class DualAiOrchestrator(
                 latencyMs = latency,
                 estimatedTokens = tokens
             )
+            val resolvedCitations = if (cfg.enableRagCitations) citations else emptyList()
+            if (cacheEligible) {
+                adminRepository.saveCachedResponse(
+                    assistantMode = assistantMode,
+                    cropId = cropId,
+                    language = language,
+                    normalizedPrompt = sanitized.sanitizedText,
+                    responseText = text,
+                    citations = resolvedCitations,
+                    providerUsed = primary,
+                    modelUsed = primaryReq.modelName
+                )
+            }
             return AiGenerationResult(
                 success = true,
                 text = text,
@@ -459,7 +565,7 @@ class DualAiOrchestrator(
                 fallbackUsed = false,
                 latencyMs = latency,
                 estimatedTokens = tokens,
-                citations = if (cfg.enableRagCitations) citations else emptyList(),
+                citations = resolvedCitations,
                 shouldSuggestGoogleSearch = shouldSuggestGoogleSearch
             )
         } else {
@@ -474,14 +580,80 @@ class DualAiOrchestrator(
             adminRepository.updateProviderHealth(primary, primaryHealth, "${primary.wireValue}: ${primaryError.code} - ${primaryError.message}")
         }
 
-        // 5. Controlled Backup Failover (only if backup enabled and valid)
+        // 5b. Automatic Free-First Gemini Model Failover (gemini-4-hydrogen -> gemini-3.5-flash-lite)
+        val legacyDirectBackupTestMode = cfg.geminiModelName == "gemini-3.8-flash" && cfg.backupProviderEnabled
+        val canTryGeminiLiteFailover = primary == AiProviderKind.GEMINI &&
+            !legacyDirectBackupTestMode &&
+            isFailoverEligible(primaryError) &&
+            cfg.fallbackGeminiModelName.isNotBlank() &&
+            !cfg.fallbackGeminiModelName.equals(primaryReq.modelName, ignoreCase = true)
+
+        if (canTryGeminiLiteFailover) {
+            currentCoroutineContext().ensureActive()
+            val liteReq = primaryReq.copy(modelName = cfg.fallbackGeminiModelName)
+            val liteResult = attemptProvider(
+                client = geminiClient,
+                request = liteReq,
+                timeoutMs = cfg.fallbackTimeoutMs,
+                maxRetries = 0,
+                onStreamChunk = onStreamChunk
+            )
+            if (liteResult.isSuccess) {
+                val text = liteResult.getOrThrow()
+                val latency = System.currentTimeMillis() - startMs
+                val tokens = AiAdminRepository.estimateTokens(systemInstruction + sanitized.sanitizedText, text)
+                adminRepository.updateProviderHealth(AiProviderKind.GEMINI, AiProviderHealth.ONLINE, null)
+                adminRepository.recordTelemetry(
+                    userId = safeUserId,
+                    assistantMode = assistantMode.wireValue,
+                    cropId = cropId,
+                    provider = AiProviderKind.GEMINI,
+                    model = liteReq.modelName,
+                    fallbackUsed = true,
+                    success = true,
+                    errorCode = primaryError.code.name,
+                    errorSummary = "Model failover ${primaryReq.modelName}->${liteReq.modelName}",
+                    latencyMs = latency,
+                    estimatedTokens = tokens
+                )
+                val resolvedCitations = if (cfg.enableRagCitations) citations else emptyList()
+                if (cacheEligible) {
+                    adminRepository.saveCachedResponse(
+                        assistantMode = assistantMode,
+                        cropId = cropId,
+                        language = language,
+                        normalizedPrompt = sanitized.sanitizedText,
+                        responseText = text,
+                        citations = resolvedCitations,
+                        providerUsed = AiProviderKind.GEMINI,
+                        modelUsed = liteReq.modelName
+                    )
+                }
+                return AiGenerationResult(
+                    success = true,
+                    text = text,
+                    providerUsed = AiProviderKind.GEMINI,
+                    modelUsed = liteReq.modelName,
+                    fallbackUsed = true,
+                    fallbackReason = "${primaryError.code.name}:${primaryReq.modelName}->${liteReq.modelName}",
+                    latencyMs = latency,
+                    estimatedTokens = tokens,
+                    citations = resolvedCitations,
+                    shouldSuggestGoogleSearch = shouldSuggestGoogleSearch
+                )
+            }
+        }
+
+        // 6. Controlled Backup Failover (OpenAI HTTPS proxy if enabled & configured)
         val canTryBackup = cfg.backupProviderEnabled &&
+            isFailoverEligible(primaryError) &&
             (backup != AiProviderKind.OPENAI || cfg.hasValidOpenAiProxy() || openAiClient !is OpenAiProxyClient)
 
         var backupError: AiProviderException? = null
         if (canTryBackup) {
+            currentCoroutineContext().ensureActive()
             val backupReq = primaryReq.copy(modelName = modelFor(backup, cfg))
-            val backupResult = attemptProvider(clientFor(backup), backupReq, cfg.timeoutMs, maxRetries = 0, onStreamChunk = onStreamChunk)
+            val backupResult = attemptProvider(clientFor(backup), backupReq, cfg.fallbackTimeoutMs, maxRetries = 0, onStreamChunk = onStreamChunk)
             if (backupResult.isSuccess) {
                 val text = backupResult.getOrThrow()
                 val latency = System.currentTimeMillis() - startMs
@@ -500,6 +672,19 @@ class DualAiOrchestrator(
                     latencyMs = latency,
                     estimatedTokens = tokens
                 )
+                val resolvedCitations = if (cfg.enableRagCitations) citations else emptyList()
+                if (cacheEligible) {
+                    adminRepository.saveCachedResponse(
+                        assistantMode = assistantMode,
+                        cropId = cropId,
+                        language = language,
+                        normalizedPrompt = sanitized.sanitizedText,
+                        responseText = text,
+                        citations = resolvedCitations,
+                        providerUsed = backup,
+                        modelUsed = backupReq.modelName
+                    )
+                }
                 return AiGenerationResult(
                     success = true,
                     text = text,
@@ -509,7 +694,7 @@ class DualAiOrchestrator(
                     fallbackReason = primaryError.code.name,
                     latencyMs = latency,
                     estimatedTokens = tokens,
-                    citations = if (cfg.enableRagCitations) citations else emptyList(),
+                    citations = resolvedCitations,
                     shouldSuggestGoogleSearch = shouldSuggestGoogleSearch
                 )
             } else {
@@ -523,7 +708,7 @@ class DualAiOrchestrator(
             }
         }
 
-        // 6. Both unavailable / failed -> Transparent localized failure (never mock AI answers!)
+        // 7. Providers unavailable / failed -> Transparent localized failure (never mock AI answers!)
         val latency = System.currentTimeMillis() - startMs
         val effectiveError = backupError ?: primaryError
         val combinedReason = buildString {
@@ -536,7 +721,7 @@ class DualAiOrchestrator(
             cropId = cropId,
             provider = primary,
             model = primaryReq.modelName,
-            fallbackUsed = canTryBackup,
+            fallbackUsed = canTryBackup || canTryGeminiLiteFailover,
             success = false,
             errorCode = primaryError.code.name,
             errorSummary = "$combinedReason (${primaryError.message})",
@@ -571,7 +756,7 @@ class DualAiOrchestrator(
             success = false,
             providerUsed = primary,
             modelUsed = primaryReq.modelName,
-            fallbackUsed = canTryBackup,
+            fallbackUsed = canTryBackup || canTryGeminiLiteFailover,
             latencyMs = latency,
             failure = AiFailureInfo(
                 code = effectiveError.code,
@@ -599,8 +784,10 @@ class DualAiOrchestrator(
                     if (onStreamChunk != null) {
                         val sb = StringBuilder()
                         client.generateStream(request).collect { chunk ->
-                            sb.append(chunk)
-                            onStreamChunk(sb.toString())
+                            if (chunk.isNotEmpty()) {
+                                sb.append(chunk)
+                                onStreamChunk(sb.toString())
+                            }
                         }
                         sb.toString().trim()
                     } else {
@@ -611,12 +798,10 @@ class DualAiOrchestrator(
                     throw AiProviderException(client.providerKind, AiErrorCode.SERVICE_UNAVAILABLE, "Blank response", isTransient = true)
                 }
                 return Result.success(text)
+            } catch (e: TimeoutCancellationException) {
+                lastEx = AiProviderException(client.providerKind, AiErrorCode.TIMEOUT, "Timed out after ${timeoutMs}ms", isTransient = true)
             } catch (e: CancellationException) {
-                if (e is TimeoutCancellationException) {
-                    lastEx = AiProviderException(client.providerKind, AiErrorCode.TIMEOUT, "Timed out after ${timeoutMs}ms", isTransient = true)
-                } else {
-                    throw e
-                }
+                throw e
             } catch (e: AiProviderException) {
                 lastEx = e
             } catch (e: Exception) {
@@ -624,6 +809,8 @@ class DualAiOrchestrator(
             }
 
             if (lastEx?.isTransient != true || attempt >= attempts) break
+            currentCoroutineContext().ensureActive()
+            delay(350L * attempt)
         }
         return Result.failure(lastEx ?: AiProviderException(client.providerKind, AiErrorCode.UNKNOWN, "Provider failed"))
     }

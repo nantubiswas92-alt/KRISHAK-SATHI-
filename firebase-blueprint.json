@@ -97,6 +97,7 @@
         "offeredPricePerUnit": { "type": "number" },
         "counterPricePerUnit": { "type": "number" },
         "status": { "type": "string" },
+        "lastActionByUid": { "type": "string" },
         "notes": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -110,7 +111,9 @@
       "properties": {
         "listingId": { "type": "string" },
         "farmerId": { "type": "string" },
+        "farmerName": { "type": "string" },
         "buyerId": { "type": "string" },
+        "buyerName": { "type": "string" },
         "product": { "type": "string" },
         "quantity": { "type": "number" },
         "unit": { "type": "string" },
@@ -120,6 +123,7 @@
         "paymentMethod": { "type": "string" },
         "pickupPhotoUrl": { "type": "string" },
         "weightConfirmedKg": { "type": "number" },
+        "disputeReason": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -328,18 +332,49 @@
         "primaryProvider": { "type": "string" },
         "backupProviderEnabled": { "type": "boolean" },
         "geminiModelName": { "type": "string" },
+        "fallbackGeminiModelName": { "type": "string" },
         "openAiModelName": { "type": "string" },
         "openAiProxyUrl": { "type": "string" },
         "timeoutMs": { "type": "number" },
+        "fallbackTimeoutMs": { "type": "number" },
         "maxRetriesPerProvider": { "type": "number" },
         "rateLimitPerMinute": { "type": "number" },
         "dailyQuotaPerUser": { "type": "number" },
+        "monthlyBudgetUsd": { "type": "number" },
+        "budgetAlertPercent": { "type": "number" },
         "enableRagCitations": { "type": "boolean" },
         "enableWeatherContext": { "type": "boolean" },
+        "enableResponseCache": { "type": "boolean" },
         "updatedByAdmin": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["primaryProvider", "backupProviderEnabled", "geminiModelName", "openAiModelName", "openAiProxyUrl", "timeoutMs", "maxRetriesPerProvider", "rateLimitPerMinute", "dailyQuotaPerUser", "enableRagCitations", "enableWeatherContext"]
+    },
+    "SoilHealthReport": {
+      "title": "SoilHealthReport",
+      "description": "Farmer-scoped Soil Health Card interpretation record with optional nullable lab nutrient readings",
+      "type": "object",
+      "properties": {
+        "plotName": { "type": "string" },
+        "cropId": { "type": "string" },
+        "soilType": { "type": "string" },
+        "ph": { "type": ["number", "null"] },
+        "ecDsM": { "type": ["number", "null"] },
+        "organicCarbonPct": { "type": ["number", "null"] },
+        "nitrogenKgHa": { "type": ["number", "null"] },
+        "phosphorusKgHa": { "type": ["number", "null"] },
+        "potassiumKgHa": { "type": ["number", "null"] },
+        "sulphurPpm": { "type": ["number", "null"] },
+        "zincPpm": { "type": ["number", "null"] },
+        "boronPpm": { "type": ["number", "null"] },
+        "ironPpm": { "type": ["number", "null"] },
+        "labName": { "type": "string" },
+        "reportDate": { "type": "string" },
+        "interpretationSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plotName", "cropId", "soilType", "labName", "reportDate", "interpretationSummary", "createdAt", "updatedAt"]
     },
     "AiKnowledgeDoc": {
       "title": "AiKnowledgeDoc",
@@ -890,16 +925,20 @@
         "businessLocation": { "type": "string" },
         "district": { "type": "string" },
         "state": { "type": "string" },
+        "cityOrTown": { "type": "string" },
         "pinCode": { "type": "string" },
         "serviceCategories": { "type": "array", "items": { "type": "string" } },
         "serviceArea": { "type": "string" },
         "serviceRadiusKm": { "type": "number" },
+        "expertiseSummary": { "type": "string" },
+        "qualifications": { "type": "string" },
+        "languagesCsv": { "type": "string" },
         "documentType": { "type": "string" },
         "licenseNumber": { "type": "string" },
         "gstNumber": { "type": "string" },
         "documentNotes": { "type": "string" },
         "verificationDocumentNames": { "type": "array", "items": { "type": "string" } },
-        "status": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "APPROVED", "REJECTED"] },
+        "status": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "APPROVED", "REJECTED", "SUSPENDED"] },
         "platformVerified": { "type": "boolean" },
         "approvedRoles": { "type": "array", "items": { "type": "string" } },
         "adminNotes": { "type": "string" },
@@ -960,6 +999,588 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "lessonId", "lastPositionSeconds", "totalDurationSeconds", "completed", "isFavorite", "lastWatchedLanguage"]
+    },
+    "FarmLocation": {
+      "title": "FarmLocation",
+      "description": "User-saved private farming location for weather forecasts and advisory alerts",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "locality": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "isDefault": { "type": "boolean" },
+        "soilType": { "type": "string" },
+        "irrigationMethod": { "type": "string" },
+        "alertsOptIn": { "type": "boolean" },
+        "sourceType": { "type": "string", "enum": ["GPS", "MANUAL_CATALOG", "GEOCODED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "state", "district", "latitude", "longitude", "isDefault", "alertsOptIn", "sourceType"]
+    },
+    "NurseryProduct": {
+      "title": "NurseryProduct",
+      "description": "Approved nursery sapling, seed, or gardening product listing with stock and delivery terms",
+      "type": "object",
+      "properties": {
+        "nurseryId": { "type": "string" },
+        "nurseryName": { "type": "string" },
+        "sellerUserId": { "type": "string" },
+        "productName": { "type": "string" },
+        "category": { "type": "string" },
+        "variety": { "type": "string" },
+        "plantAge": { "type": "string" },
+        "images": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string" },
+        "regularPrice": { "type": "number" },
+        "discountPrice": { "type": "number" },
+        "availableStock": { "type": "number" },
+        "reservedStock": { "type": "number" },
+        "plantSize": { "type": "string" },
+        "plantType": { "type": "string" },
+        "plantCareInstructions": { "type": "string" },
+        "deliveryAvailable": { "type": "boolean" },
+        "deliveryCharge": { "type": "number" },
+        "deliveryRadiusKm": { "type": "number" },
+        "serviceAreasCsv": { "type": "string" },
+        "productLocation": { "type": "string" },
+        "isApproved": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "OUT_OF_STOCK", "DRAFT", "ARCHIVED"] },
+        "linkedPlantId": { "type": "string" },
+        "lastOrderId": { "type": "string" },
+        "createdAtMillis": { "type": "number" },
+        "updatedAtMillis": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nurseryId", "nurseryName", "sellerUserId", "productName", "category", "regularPrice", "availableStock", "reservedStock", "deliveryAvailable", "deliveryRadiusKm", "isApproved", "status"]
+    },
+    "NurseryOrder": {
+      "title": "NurseryOrder",
+      "description": "Persistent nursery sapling order with role-locked lifecycle, COD tracking, delivery assignment, and OTP hash verification",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string" },
+        "nurseryId": { "type": "string" },
+        "nurseryName": { "type": "string" },
+        "sellerUserId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "deliveryAddress": { "type": "string" },
+        "deliveryDistrict": { "type": "string" },
+        "deliveryPinCode": { "type": "string" },
+        "deliveryLatitude": { "type": "number" },
+        "deliveryLongitude": { "type": "number" },
+        "fulfillmentMode": { "type": "string", "enum": ["HOME_DELIVERY", "SELF_PICKUP"] },
+        "items": { "type": "array", "items": { "type": "object" } },
+        "subtotalAmount": { "type": "number" },
+        "deliveryCharge": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["ORDER_PLACED", "SELLER_ACCEPTED", "REJECTED_BY_SELLER", "CANCELLED_BY_CUSTOMER", "PACKING", "READY_FOR_DISPATCH", "PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED", "FAILED_DELIVERY", "DISPUTED"]
+        },
+        "paymentMethod": { "type": "string", "enum": ["CASH_ON_DELIVERY"] },
+        "paymentStatus": { "type": "string", "enum": ["COD_PENDING", "COLLECTED", "FAILED"] },
+        "deliveryPartnerId": { "type": "string" },
+        "deliveryPartnerName": { "type": "string" },
+        "deliveryPartnerPhone": { "type": "string" },
+        "deliveryAssignmentStatus": { "type": "string", "enum": ["UNASSIGNED", "ASSIGNED", "ACCEPTED", "REJECTED"] },
+        "deliveryOtpHash": { "type": "string" },
+        "verifiedOtpHash": { "type": "string" },
+        "cancellationReason": { "type": "string" },
+        "failureReason": { "type": "string" },
+        "disputeReason": { "type": "string" },
+        "notes": { "type": "string" },
+        "orderDateMillis": { "type": "number" },
+        "updatedDateMillis": { "type": "number" },
+        "pickedUpAtMillis": { "type": "number" },
+        "outForDeliveryAtMillis": { "type": "number" },
+        "deliveredAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "nurseryId", "nurseryName", "sellerUserId", "customerId", "customerName", "customerPhone", "deliveryAddress", "fulfillmentMode", "items", "subtotalAmount", "deliveryCharge", "totalAmount", "status", "paymentMethod", "paymentStatus", "deliveryPartnerId", "deliveryAssignmentStatus", "deliveryOtpHash"]
+    },
+    "NurseryOrderOtpVerification": {
+      "title": "NurseryOrderOtpVerification",
+      "description": "Customer-private 6-digit delivery handover OTP and SHA-256 verification hash",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "otpCode": { "type": "string" },
+        "otpHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerId", "otpCode", "otpHash"]
+    },
+    "DeliveryPartnerProfile": {
+      "title": "DeliveryPartnerProfile",
+      "description": "Opt-in registered delivery partner profile with admin verification and GPS consent flags",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "phone": { "type": "string" },
+        "vehicleType": { "type": "string" },
+        "vehicleNumber": { "type": "string" },
+        "licenseDocumentName": { "type": "string" },
+        "serviceArea": { "type": "string" },
+        "district": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "SUSPENDED"] },
+        "isApproved": { "type": "boolean" },
+        "isAvailable": { "type": "boolean" },
+        "locationSharingConsent": { "type": "boolean" },
+        "reviewedByAdminEmail": { "type": "string" },
+        "submittedAtMillis": { "type": "number" },
+        "updatedAtMillis": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "phone", "vehicleType", "serviceArea", "status", "isApproved", "isAvailable", "locationSharingConsent"]
+    },
+    "NurseryDeliveryTracking": {
+      "title": "NurseryDeliveryTracking",
+      "description": "Active-delivery-only live GPS tracking telemetry linked to a dispatched nursery order",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "deliveryPartnerId": { "type": "string" },
+        "isTrackingActive": { "type": "boolean" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "speedMps": { "type": "number" },
+        "statusSummary": { "type": "string" },
+        "lastLocationTimestampMillis": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "deliveryPartnerId", "isTrackingActive", "statusSummary", "lastLocationTimestampMillis"]
+    },
+    "NurseryCartItem": {
+      "title": "NurseryCartItem",
+      "description": "Private user nursery cart item persisted in Firestore and local Room cache",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "nurseryId": { "type": "string" },
+        "nurseryName": { "type": "string" },
+        "sellerUserId": { "type": "string" },
+        "productName": { "type": "string" },
+        "category": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "deliveryCharge": { "type": "number" },
+        "deliveryAvailable": { "type": "boolean" },
+        "imageUrl": { "type": "string" },
+        "updatedAtMillis": { "type": "number" }
+      },
+      "required": ["userId", "productId", "nurseryId", "sellerUserId", "productName", "quantity", "unitPrice"]
+    },
+    "UserNotificationToken": {
+      "title": "UserNotificationToken",
+      "description": "Device FCM push token and granular notification preferences for an authenticated user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fcmToken": { "type": "string" },
+        "notificationsEnabled": { "type": "boolean" },
+        "preferences": { "type": "object" },
+        "eventTopics": { "type": "object" },
+        "updatedAtMillis": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "notificationsEnabled"]
+    },
+    "NurseryOrderNotification": {
+      "title": "NurseryOrderNotification",
+      "description": "Deduplicated order lifecycle notification event delivered to customer, seller, or delivery partner",
+      "type": "object",
+      "properties": {
+        "recipientUserId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "eventType": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "isRead": { "type": "boolean" },
+        "createdAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUserId", "orderId", "orderNumber", "eventType", "title", "body", "isRead"]
+    },
+    "PublicPartnerProfile": {
+      "title": "PublicPartnerProfile",
+      "description": "Sanitized public directory listing for admin-approved agricultural partners and experts",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "businessName": { "type": "string" },
+        "roles": { "type": "array", "items": { "type": "string" } },
+        "district": { "type": "string" },
+        "state": { "type": "string" },
+        "cityOrTown": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "serviceArea": { "type": "string" },
+        "serviceRadiusKm": { "type": "number" },
+        "businessPhone": { "type": "string" },
+        "whatsappPhone": { "type": "string" },
+        "expertiseSummary": { "type": "string" },
+        "qualifications": { "type": "string" },
+        "languagesCsv": { "type": "string" },
+        "platformVerified": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "suspended": { "type": "boolean" },
+        "ratingAverage": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "updatedAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "businessName", "roles", "platformVerified", "active", "suspended"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1:1 context-aware conversation between authenticated ecosystem participants",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array", "items": { "type": "string" } },
+        "participantNames": { "type": "object" },
+        "participantRoles": { "type": "object" },
+        "contextType": { "type": "string" },
+        "contextId": { "type": "string" },
+        "contextTitle": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageAtMillis": { "type": "number" },
+        "unreadCount": { "type": "object" },
+        "blockedByUserIds": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["ACTIVE", "BLOCKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "contextType", "status"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Persistent real-time message inside a Connect conversation thread",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "attachmentDownloadUrl": { "type": "string" },
+        "attachmentMimeType": { "type": "string" },
+        "clientCreatedAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "senderName", "clientCreatedAtMillis"]
+    },
+    "QuotationRequest": {
+      "title": "QuotationRequest",
+      "description": "Direct bulk/rental quotation request linked to a Connect conversation",
+      "type": "object",
+      "properties": {
+        "requesterId": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "requesterPhone": { "type": "string" },
+        "partnerId": { "type": "string" },
+        "partnerName": { "type": "string" },
+        "contextType": { "type": "string" },
+        "contextId": { "type": "string" },
+        "itemTitle": { "type": "string" },
+        "requestedQty": { "type": "string" },
+        "unit": { "type": "string" },
+        "targetPrice": { "type": "number" },
+        "location": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "QUOTED", "ACCEPTED", "DECLINED"] },
+        "partnerQuotedPrice": { "type": "number" },
+        "partnerResponseNote": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "createdAtMillis": { "type": "number" },
+        "updatedAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requesterId", "partnerId", "itemTitle", "requestedQty", "status"]
+    },
+    "ExpertConsultation": {
+      "title": "ExpertConsultation",
+      "description": "Farmer crop/soil/pest consultation answered exclusively by Admin-approved Agricultural Experts or Admins",
+      "type": "object",
+      "properties": {
+        "farmerId": { "type": "string" },
+        "farmerName": { "type": "string" },
+        "expertUserId": { "type": "string" },
+        "expertName": { "type": "string" },
+        "cropName": { "type": "string" },
+        "district": { "type": "string" },
+        "symptomDescription": { "type": "string" },
+        "photoName": { "type": "string" },
+        "photoDownloadUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "ASSIGNED", "ANSWERED", "CLOSED"] },
+        "expertReply": { "type": "string" },
+        "respondedByExpertId": { "type": "string" },
+        "respondedByExpertName": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "createdAtMillis": { "type": "number" },
+        "updatedAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmerId", "cropName", "symptomDescription", "status"]
+    },
+    "PartnerReview": {
+      "title": "PartnerReview",
+      "description": "Transaction-verified partner review tied to a real order, quotation, or consultation ID",
+      "type": "object",
+      "properties": {
+        "partnerId": { "type": "string" },
+        "reviewerUserId": { "type": "string" },
+        "reviewerName": { "type": "string" },
+        "transactionType": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string" },
+        "verifiedTransaction": { "type": "boolean" },
+        "createdAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["partnerId", "reviewerUserId", "transactionId", "rating", "comment", "verifiedTransaction"]
+    },
+    "UserBlock": {
+      "title": "UserBlock",
+      "description": "User-scoped contact block enforcement entry",
+      "type": "object",
+      "properties": {
+        "blockerUserId": { "type": "string" },
+        "blockedUserId": { "type": "string" },
+        "blockedUserName": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerUserId", "blockedUserId"]
+    },
+    "AgriEvent": {
+      "title": "AgriEvent",
+      "description": "Agricultural event, awareness day, festival, training or exhibition directory entry managed by Administrators",
+      "type": "object",
+      "properties": {
+        "titleBn": { "type": "string" },
+        "titleHi": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "categoryCode": { "type": "string" },
+        "regionFocusCode": { "type": "string", "enum": ["NORTH_BENGAL", "WEST_BENGAL", "SIKKIM", "INDIA_NATIONAL"] },
+        "dateStatusWire": { "type": "string", "enum": ["CONFIRMED", "DATE_NOT_CONFIRMED"] },
+        "confirmedDateIso": { "type": "string" },
+        "lifecycleStatusWire": { "type": "string", "enum": ["DRAFT", "APPROVED", "PUBLISHED", "ARCHIVED"] },
+        "downloadAllowed": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "officialSourceUrl": { "type": "string" },
+        "customPhotoUrl": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleEn", "categoryCode", "regionFocusCode", "dateStatusWire", "lifecycleStatusWire", "downloadAllowed", "isFeatured"]
+    },
+    "EventPhotoAsset": {
+      "title": "EventPhotoAsset",
+      "description": "Licensed/approved agricultural event photograph across 11 gallery categories",
+      "type": "object",
+      "properties": {
+        "categoryCode": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "photographerSource": { "type": "string" },
+        "licenseNotice": { "type": "string" },
+        "mediaStatusWire": { "type": "string", "enum": ["APPROVED", "PENDING", "RESTRICTED"] },
+        "downloadAllowed": { "type": "boolean" },
+        "remoteImageUrl": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["categoryCode", "titleEn", "mediaStatusWire", "downloadAllowed"]
+    },
+    "EventVideoAsset": {
+      "title": "EventVideoAsset",
+      "description": "Short authorized agricultural event MP4 video asset",
+      "type": "object",
+      "properties": {
+        "titleEn": { "type": "string" },
+        "mp4Url": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "mediaStatusWire": { "type": "string", "enum": ["APPROVED", "PENDING", "RESTRICTED"] },
+        "downloadAllowed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleEn", "mediaStatusWire", "downloadAllowed"]
+    },
+    "AdminLocationState": {
+      "title": "AdminLocationState",
+      "description": "Indian State reference node under /administrativeLocations/{scopeId}/states/{stateCode}",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "nameHi": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "updatedAt"]
+    },
+    "AdminLocationDistrict": {
+      "title": "AdminLocationDistrict",
+      "description": "District reference node under /administrativeLocations/{scopeId}/districts/{districtCode}",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "nameHi": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "samplePinPrefix": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "stateCode", "name", "latitude", "longitude", "updatedAt"]
+    },
+    "AdminLocationBlock": {
+      "title": "AdminLocationBlock",
+      "description": "Agricultural Block / Sub-division reference node under /administrativeLocations/{scopeId}/blocks/{blockCode}",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "districtCode": { "type": "string" },
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "nameHi": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "stateCode", "districtCode", "name", "latitude", "longitude", "updatedAt"]
+    },
+    "AdminLocationVillage": {
+      "title": "AdminLocationVillage",
+      "description": "Village / Gram Panchayat reference node under /administrativeLocations/{scopeId}/villages/{villageCode}",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "districtCode": { "type": "string" },
+        "blockCode": { "type": "string" },
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "nameHi": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "stateCode", "districtCode", "blockCode", "name", "latitude", "longitude", "updatedAt"]
+    },
+    "FavouriteFarm": {
+      "title": "FavouriteFarm",
+      "description": "User-saved favourite farm plot with hierarchical administrative codes and GPS coordinates; clients submit FieldValue.serverTimestamp() for createdAt and updatedAt",
+      "type": "object",
+      "properties": {
+        "farmName": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "block": { "type": "string" },
+        "village": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "districtCode": { "type": "string" },
+        "blockCode": { "type": "string" },
+        "villageCode": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmName", "latitude", "longitude", "createdAt", "updatedAt"]
+    },
+    "SavedUserLocation": {
+      "title": "SavedUserLocation",
+      "description": "User-saved farm or weather monitoring location under /users/{userId}/savedLocations/{locationId}",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "locality": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "isDefault": { "type": "boolean" },
+        "sourceType": { "type": "string" },
+        "soilType": { "type": "string" },
+        "irrigationMethod": { "type": "string" },
+        "alertsOptIn": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "latitude", "longitude", "createdAt", "updatedAt"]
+    },
+    "WeatherHistoryRecord": {
+      "title": "WeatherHistoryRecord",
+      "description": "Immutable user-scoped snapshot of a fetched forecast observation under /users/{userId}/weatherHistory/{recordId}",
+      "type": "object",
+      "properties": {
+        "locationLabel": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "sourceName": { "type": "string" },
+        "providerTimestampIso": { "type": "string" },
+        "tempC": { "type": "number" },
+        "precipitationMm": { "type": "number" },
+        "windSpeedKmh": { "type": "number" },
+        "fetchedAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["latitude", "longitude", "sourceName", "fetchedAtMillis", "createdAt"]
+    },
+    "WeatherAlertDoc": {
+      "title": "WeatherAlertDoc",
+      "description": "Admin-managed official weather warning bulletin under /weatherAlerts/{alertId}",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "severity": { "type": "string", "enum": ["WATCH", "YELLOW", "ORANGE", "RED"] },
+        "district": { "type": "string" },
+        "state": { "type": "string" },
+        "sourceName": { "type": "string" },
+        "description": { "type": "string" },
+        "validUntilIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "severity", "district", "state", "sourceName", "createdAt", "updatedAt"]
+    },
+    "WeatherCacheDoc": {
+      "title": "WeatherCacheDoc",
+      "description": "Shared admin/proxy-maintained coordinate weather cache record under /weather_cache/{cacheKey}",
+      "type": "object",
+      "properties": {
+        "coordinateKey": { "type": "string" },
+        "provider": { "type": "string" },
+        "expiresAtMillis": { "type": "number" },
+        "fetchedAtMillis": { "type": "number" },
+        "etag": { "type": "string" },
+        "lastModified": { "type": "string" },
+        "payloadJson": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["coordinateKey", "provider", "expiresAtMillis", "updatedAt"]
     }
   },
   "firestore": {
@@ -1138,6 +1759,122 @@
     "/farmer_video_progress/{progressId}": {
       "schema": "FarmerVideoProgress",
       "description": "Per-user video playback progress and favorite bookmarks"
+    },
+    "/farm_locations/{locationId}": {
+      "schema": "FarmLocation",
+      "description": "Private user-scoped farming locations with coordinates and weather alert preferences"
+    },
+    "/nursery_products/{productId}": {
+      "schema": "NurseryProduct",
+      "description": "Approved nursery commercial listings with stock and delivery configuration"
+    },
+    "/nursery_orders/{orderId}": {
+      "schema": "NurseryOrder",
+      "description": "Nursery sapling & seed orders with role-gated status workflow and COD tracking"
+    },
+    "/nursery_orders/{orderId}/verification/{docId}": {
+      "schema": "NurseryOrderOtpVerification",
+      "description": "Customer-private OTP code and SHA-256 verification hash for delivery handover"
+    },
+    "/delivery_partners/{partnerUserId}": {
+      "schema": "DeliveryPartnerProfile",
+      "description": "Admin-approved delivery partner profiles and explicit GPS consent flags"
+    },
+    "/nursery_delivery_tracking/{orderId}": {
+      "schema": "NurseryDeliveryTracking",
+      "description": "Active-delivery-only live GPS telemetry for dispatched nursery orders"
+    },
+    "/users/{userId}/nursery_cart/{productId}": {
+      "schema": "NurseryCartItem",
+      "description": "Private user shopping cart items for nursery saplings and seeds"
+    },
+    "/user_notification_tokens/{userId}": {
+      "schema": "UserNotificationToken",
+      "description": "Authenticated user device FCM tokens and notification preferences"
+    },
+    "/nursery_order_notifications/{notifId}": {
+      "schema": "NurseryOrderNotification",
+      "description": "Deduplicated order status notifications per recipient"
+    },
+    "/public_partners/{partnerUserId}": {
+      "schema": "PublicPartnerProfile",
+      "description": "Sanitized public directory of Admin-approved agricultural partners and experts"
+    },
+    "/conversations/{conversationId}": {
+      "schema": "Conversation",
+      "description": "Private 1:1 context-linked Connect conversations"
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Real-time text and photo messages inside a Connect conversation"
+    },
+    "/quotation_requests/{quotationId}": {
+      "schema": "QuotationRequest",
+      "description": "Structured nursery, produce, and machinery quotation requests"
+    },
+    "/expert_consultations/{consultationId}": {
+      "schema": "ExpertConsultation",
+      "description": "Farmer consultations answered by Admin-approved Agricultural Experts or Admins"
+    },
+    "/partner_reviews/{reviewId}": {
+      "schema": "PartnerReview",
+      "description": "Transaction-verified partner reviews"
+    },
+    "/user_blocks/{blockId}": {
+      "schema": "UserBlock",
+      "description": "User-scoped contact block records"
+    },
+    "/agri_events/{eventId}": {
+      "schema": "AgriEvent",
+      "description": "Admin-managed agricultural events, awareness days, and festivals"
+    },
+    "/event_media_assets/{mediaId}": {
+      "schema": "EventPhotoAsset",
+      "description": "Approved 11-category agricultural gallery photos"
+    },
+    "/event_video_assets/{videoId}": {
+      "schema": "EventVideoAsset",
+      "description": "Authorized agricultural event MP4 videos"
+    },
+    "/administrativeLocations/{scopeId}/states/{stateCode}": {
+      "schema": "AdminLocationState",
+      "description": "Indian State directory nodes"
+    },
+    "/administrativeLocations/{scopeId}/districts/{districtCode}": {
+      "schema": "AdminLocationDistrict",
+      "description": "District directory nodes linked to stateCode"
+    },
+    "/administrativeLocations/{scopeId}/blocks/{blockCode}": {
+      "schema": "AdminLocationBlock",
+      "description": "Block/Sub-division directory nodes linked to districtCode"
+    },
+    "/administrativeLocations/{scopeId}/villages/{villageCode}": {
+      "schema": "AdminLocationVillage",
+      "description": "Village/Gram Panchayat directory nodes linked to blockCode"
+    },
+    "/users/{userId}/favouriteFarms/{farmId}": {
+      "schema": "FavouriteFarm",
+      "description": "Private user-scoped saved favourite farms with administrative hierarchy codes and GPS coordinates"
+    },
+    "/users/{userId}/savedLocations/{locationId}": {
+      "schema": "SavedUserLocation",
+      "description": "Private user-scoped saved weather locations synced from WeatherRepository"
+    },
+    "/users/{userId}/weatherHistory/{recordId}": {
+      "schema": "WeatherHistoryRecord",
+      "description": "Immutable user-scoped weather observation history"
+    },
+    "/weatherAlerts/{alertId}": {
+      "schema": "WeatherAlertDoc",
+      "description": "Signed-in readable, admin-managed official weather bulletins"
+    },
+    "/weather_cache/{cacheKey}": {
+      "schema": "WeatherCacheDoc",
+      "description": "Signed-in readable, server/admin-maintained coordinate forecast cache"
+    },
+    "/users/{userId}/soilReports/{reportId}": {
+      "schema": "SoilHealthReport",
+      "description": "Private user-scoped Soil Health Card interpretations synced from SoilHealthInterpreter"
     }
   }
 }

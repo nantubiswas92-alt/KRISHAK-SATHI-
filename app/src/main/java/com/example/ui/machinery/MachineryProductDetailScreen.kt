@@ -107,6 +107,9 @@ import com.example.ui.theme.RoyalGreenSecondaryBg
 import com.example.ui.theme.RoyalSoftGold
 import com.example.ui.theme.RoyalTextPrimary
 import com.example.ui.theme.RoyalTextSecondary
+import androidx.compose.material.icons.filled.Chat
+import com.example.data.model.AppUserRole
+import com.example.data.model.ConnectContextType
 import com.example.ui.trust.AntiFraudWarningBanner
 import com.example.ui.trust.FraudReportDialog
 import com.example.ui.trust.SafeBuyerProtectionCard
@@ -127,6 +130,14 @@ fun MachineryProductDetailScreen(
     onToggleCompare: (() -> Unit)? = null,
     onOpenDealers: () -> Unit = {},
     onHireService: ((FarmServiceType) -> Unit)? = null,
+    onOpenConnectChat: ((
+        otherUserId: String,
+        otherName: String,
+        otherRoleLabel: String,
+        contextType: String,
+        contextId: String,
+        contextTitle: String
+    ) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -193,6 +204,12 @@ fun MachineryProductDetailScreen(
             (machine.listingOrigin == "SELLER_LISTING" && machine.approvalStatus == "APPROVED" && machine.hasConfirmedSellerContact())
         )
     val isAuthorisedDealer = !isSellerSuspended && (linkedSellerDealer?.isAuthorisedDealerVerified == true)
+    val canChatOwner = onOpenConnectChat != null &&
+        !isSellerSuspended &&
+        machine.sellerUserId.isNotBlank() &&
+        machine.sellerUserId != userId &&
+        !machine.sellerUserId.startsWith("seed_") &&
+        machine.sellerUserId != "admin_seed"
 
     Scaffold(
         modifier = modifier
@@ -718,6 +735,37 @@ fun MachineryProductDetailScreen(
                                             fontSize = 11.sp,
                                             color = MachineryCardBodyInk
                                         )
+                                    }
+                                    if (canChatOwner) {
+                                        Button(
+                                            onClick = {
+                                                onOpenConnectChat?.invoke(
+                                                    machine.sellerUserId,
+                                                    machine.sellerBusinessName.ifBlank { "Machinery Owner" },
+                                                    AppUserRole.MACHINERY_DEALER.getLabel(currentLanguage),
+                                                    ConnectContextType.MACHINERY_LISTING,
+                                                    machine.id,
+                                                    machine.getDisplayName(currentLanguage)
+                                                )
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = RoyalGreenEmerald),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("machinery_chat_owner_btn")
+                                        ) {
+                                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "যন্ত্রের মালিক / ডিলারের সাথে চ্যাট করুন"
+                                                    AppLanguage.HINDI -> "मशीन मालिक / डीलर से चैट करें"
+                                                    AppLanguage.ENGLISH -> "Chat with Owner / Dealer"
+                                                },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                     OutlinedButton(
                                         onClick = onOpenDealers,

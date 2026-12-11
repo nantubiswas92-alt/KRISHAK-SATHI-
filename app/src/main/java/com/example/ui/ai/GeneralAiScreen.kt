@@ -231,15 +231,19 @@ fun GeneralAiScreen(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
             putExtra(RecognizerIntent.EXTRA_PROMPT, L10n.t("ai_voice_speak", currentLanguage))
         }
+        val unavailableMsg = when (currentLanguage) {
+            AppLanguage.BENGALI -> "এই ডিভাইসে ভয়েস ইনপুট সমর্থিত নয়।"
+            AppLanguage.HINDI -> "इस डिवाइस पर वॉइस इनपुट उपलब्ध नहीं है।"
+            AppLanguage.ENGLISH -> "Voice dictation is unavailable on this device."
+        }
         try {
-            voiceLauncher.launch(intent)
-        } catch (_: Exception) {
-            val msg = when (currentLanguage) {
-                AppLanguage.BENGALI -> "এই ডিভাইসে ভয়েস ইনপুট সমর্থিত নয়।"
-                AppLanguage.HINDI -> "इस डिवाइस पर वॉइस इनपुट उपलब्ध नहीं है।"
-                AppLanguage.ENGLISH -> "Voice dictation is unavailable on this device."
+            if (intent.resolveActivity(context.packageManager) != null) {
+                voiceLauncher.launch(intent)
+            } else {
+                Toast.makeText(context, unavailableMsg, Toast.LENGTH_SHORT).show()
             }
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(context, unavailableMsg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -658,6 +662,26 @@ fun GeneralAiScreen(
                                 } else {
                                     Toast.makeText(context, L10n.t("ai_tts_read_aloud", currentLanguage), Toast.LENGTH_SHORT).show()
                                 }
+                            },
+                            onToggleBookmark = {
+                                val next = !msg.isBookmarked
+                                coroutineScope.launch {
+                                    dao.setMessageBookmarked(msg.id, effectiveUserId, next)
+                                }
+                                val msgTxt = if (next) {
+                                    when (currentLanguage) {
+                                        AppLanguage.BENGALI -> "সংরক্ষিত হয়েছে"
+                                        AppLanguage.HINDI -> "सहेजा गया"
+                                        AppLanguage.ENGLISH -> "Saved"
+                                    }
+                                } else {
+                                    when (currentLanguage) {
+                                        AppLanguage.BENGALI -> "সংরক্ষণ সরানো হয়েছে"
+                                        AppLanguage.HINDI -> "हटाया गया"
+                                        AppLanguage.ENGLISH -> "Removed from saved"
+                                    }
+                                }
+                                Toast.makeText(context, msgTxt, Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
@@ -806,19 +830,6 @@ fun GeneralAiScreen(
                         )
 
                         Spacer(modifier = Modifier.width(6.dp))
-
-                        IconButton(
-                            onClick = { launchVoiceInput() },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("general_ai_voice_btn")
-                        ) {
-                            Icon(
-                                Icons.Default.Mic,
-                                contentDescription = L10n.t("ai_voice_speak", currentLanguage),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
 
                         IconButton(
                             onClick = { launchVoiceInput() },
@@ -1207,7 +1218,8 @@ fun ChatBubbleItem(
     onOpenExperts: () -> Unit = {},
     onGoogleSearch: (String) -> Unit,
     isSpeaking: Boolean = false,
-    onToggleSpeak: (() -> Unit)? = null
+    onToggleSpeak: (() -> Unit)? = null,
+    onToggleBookmark: (() -> Unit)? = null
 ) {
     val isUser = message.sender == "user"
     val citations = remember(message.sourcesJson) { AiCitationsCodec.decode(message.sourcesJson) }
@@ -1335,7 +1347,9 @@ fun ChatBubbleItem(
                         onRetry = onRetry,
                         onFeedback = onFeedback,
                         isSpeaking = isSpeaking,
-                        onToggleSpeak = onToggleSpeak
+                        onToggleSpeak = onToggleSpeak,
+                        isBookmarked = message.isBookmarked,
+                        onToggleBookmark = onToggleBookmark
                     )
                 }
             }

@@ -53,12 +53,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,11 +80,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.datasource.CropMasterDatabase
+import com.example.data.local.AppDatabase
 import com.example.data.local.session.UserSessionManager
 import com.example.data.model.AppLanguage
+import com.example.data.model.AppUserRole
 import com.example.data.model.MasterCrop
+import com.example.data.model.WeatherContextSnapshot
 import com.example.data.remote.FirestoreRepository
-import com.example.data.repository.ExpertRepository
+import com.example.data.remote.PartnerRoleRepository
+import com.example.data.weather.WeatherRepository
 import com.example.ui.components.NetworkDetailsDialog
 import com.example.ui.components.NetworkStatusPill
 import com.example.ui.components.OfflineModeBanner
@@ -88,11 +98,18 @@ import com.example.ui.info.LegalTab
 import com.example.ui.theme.EarthCardBorder
 import com.example.ui.theme.EarthInkPrimary
 import com.example.ui.theme.EarthSurfaceWhite
+import com.example.ui.theme.LivingEarthChampagneGold
+import com.example.ui.theme.LivingEarthEmerald
+import com.example.ui.theme.LivingEarthForestGreen
+import com.example.ui.theme.LivingEarthLeafGreen
+import com.example.ui.theme.LivingEarthPureWhite
+import com.example.ui.theme.LivingEarthSectionHeader
+import com.example.ui.theme.LivingEarthSoftMint
+import com.example.ui.theme.LivingEarthWarmIvory
 import com.example.ui.theme.RoyalBorder
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.RoyalGreenCardBg
 import com.example.ui.theme.RoyalGreenEmerald
-import com.example.ui.theme.RoyalGreenHighlight
 import com.example.ui.theme.RoyalGreenPrimaryBg
 import com.example.ui.theme.RoyalGreenSecondaryBg
 import com.example.ui.theme.RoyalMidnightBg
@@ -105,6 +122,7 @@ import com.example.ui.theme.royalOutlinedTextFieldColors
 import com.example.util.L10n
 import com.example.util.NetworkConnectivityMonitor
 import com.example.util.NetworkStatusSnapshot
+import java.util.Calendar
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -131,21 +149,38 @@ fun SimpleHomeScreen(
     onConnectGoogleSync: () -> Unit = {},
     onAddCropClick: () -> Unit = { onCardClick("crops") },
     onOpenPlantKingdom: () -> Unit = { onCardClick("nursery") },
-    onOpenPartnerDashboard: () -> Unit = {}
+    onOpenPartnerDashboard: () -> Unit = {},
+    onOpenConnect: () -> Unit = {},
+    onOpenAgriEvents: () -> Unit = {},
+    onOpenSathiWithPrompt: (String) -> Unit = { _ -> onCardClick("ai") }
 ) {
     val context = LocalContext.current
-    val expertRepository = remember { ExpertRepository(context) }
+    val partnerRoleRepo = remember { PartnerRoleRepository(context) }
     val firestoreRepo = remember { FirestoreRepository(context) }
+    val localDb = remember(context) { AppDatabase.getInstance(context) }
+    val farmDiaryDao = remember(localDb) { localDb.farmDiaryDao() }
+    val phase3Dao = remember(localDb) { localDb.phase3FeatureDao() }
     val effectiveUserId = remember(userId, context) {
         userId.ifBlank { UserSessionManager.getSession(context)?.userId ?: "guest" }
     }
-    LaunchedEffect(expertRepository) {
-        expertRepository.seedInitialExpertsIfEmpty()
-    }
-    val verifiedExperts by expertRepository.verifiedExperts.collectAsState(initial = emptyList())
+    val realVerifiedExperts by remember(partnerRoleRepo) {
+        partnerRoleRepo.observePublicPartners(AppUserRole.AGRICULTURAL_EXPERT)
+    }.collectAsState(initial = emptyList())
     val farmerCrops by remember(firestoreRepo, effectiveUserId) {
         firestoreRepo.observeFarmerCrops(effectiveUserId)
     }.collectAsState(initial = emptyList())
+    val farmPlots by remember(farmDiaryDao, effectiveUserId) {
+        farmDiaryDao.observeFarmPlots(effectiveUserId)
+    }.collectAsState(initial = emptyList())
+    val calendarTasks by remember(farmDiaryDao, effectiveUserId) {
+        farmDiaryDao.observeCalendarTasks(effectiveUserId)
+    }.collectAsState(initial = emptyList())
+    val inboxAlerts by remember(phase3Dao, effectiveUserId) {
+        phase3Dao.observeInboxAlerts(effectiveUserId)
+    }.collectAsState(initial = emptyList())
+    val unreadAlertCount by remember(phase3Dao, effectiveUserId) {
+        phase3Dao.observeUnreadAlertCount(effectiveUserId)
+    }.collectAsState(initial = 0)
 
     val popularCrops = remember {
         listOf("tomato", "potato", "rice_paddy", "tea", "rose", "mango")
@@ -155,6 +190,32 @@ fun SimpleHomeScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showNetworkDialog by remember { mutableStateOf(false) }
+    val weatherRepo = remember(context) { WeatherRepository(context) }
+    var homeWeatherSnapshot by remember { mutableStateOf<WeatherContextSnapshot?>(null) }
+    val homeScope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(effectiveUserId, language) {
+        homeWeatherSnapshot = try {
+            weatherRepo.getQuickContextSnapshot(effectiveUserId, language, refreshIfMissing = true)
+        } catch (_: Exception) {
+            null
+        }
+    }
+    DisposableEffect(lifecycleOwner, effectiveUserId, language) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                homeScope.launch {
+                    homeWeatherSnapshot = try {
+                        weatherRepo.getQuickContextSnapshot(effectiveUserId, language, refreshIfMissing = false)
+                    } catch (_: Exception) {
+                        homeWeatherSnapshot
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val normalizedQuery = searchQuery.trim()
     val filteredSections = remember(normalizedQuery, language) {
@@ -183,7 +244,23 @@ fun SimpleHomeScreen(
         }
     }
 
-    val dashboardBackgroundColor = if (isDarkTheme) RoyalMidnightBg else Color(0xFF10291F)
+    val dashboardBackgroundColor = if (isDarkTheme) RoyalMidnightBg else LivingEarthForestGreen
+    val timeGreetingKey = remember {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        when {
+            hour < 12 -> "le_greeting_morning"
+            hour < 17 -> "le_greeting_afternoon"
+            else -> "le_greeting_evening"
+        }
+    }
+    val cleanFarmerName = remember(farmerName) {
+        val trimmed = farmerName.trim()
+        if (trimmed.isBlank() || trimmed.equals("Farmer", ignoreCase = true) || trimmed.equals("Guest", ignoreCase = true)) {
+            ""
+        } else {
+            trimmed
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -205,15 +282,15 @@ fun SimpleHomeScreen(
                         Brush.verticalGradient(
                             colors = if (isDarkTheme) {
                                 listOf(
-                                    Color(0xCC031A12),
-                                    Color(0xDC031B13),
-                                    Color(0xED02130D)
+                                    Color(0xD4031A12),
+                                    Color(0xE0031B13),
+                                    Color(0xF002130D)
                                 )
                             } else {
                                 listOf(
-                                    Color(0x9E0B291D),
-                                    Color(0xBD0D2B1F),
-                                    Color(0xDE062016)
+                                    Color(0xB80E3827),
+                                    Color(0xD1103D2B),
+                                    Color(0xEB0B2D1F)
                                 )
                             }
                         )
@@ -240,15 +317,16 @@ fun SimpleHomeScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 940.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .widthIn(max = 940.dp)
+                        .testTag("home_lazy_column"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // 1. Original Royal Green Header (Logo, Greeting, Quick Actions, Language Pills, Search, Weather & Voice)
+                    // 1. Living Earth Header (Brand Identity, Emotional Message, Warm Time Greeting, Language & Search)
                     item {
                         Surface(
-                            color = RoyalGreenSecondaryBg.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, RoyalBorder),
-                            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+                            color = LivingEarthForestGreen.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, LivingEarthChampagneGold.copy(alpha = 0.35f)),
+                            shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("home_royal_header")
@@ -259,628 +337,356 @@ fun SimpleHomeScreen(
                                     .background(
                                         Brush.verticalGradient(
                                             colors = listOf(
-                                                RoyalGreenSecondaryBg.copy(alpha = 0.86f),
-                                                RoyalGreenPrimaryBg.copy(alpha = 0.90f)
+                                                LivingEarthForestGreen.copy(alpha = 0.96f),
+                                                Color(0xFF0C3122).copy(alpha = 0.96f)
                                             )
                                         )
                                     )
-                                    .padding(horizontal = horizontalPad, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(horizontal = horizontalPad, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .clip(CircleShape)
-                                            .border(2.dp, RoyalGold, CircleShape)
-                                            .background(RoyalGreenCardBg),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.ic_krishak_sathi_logo),
-                                            contentDescription = "KRISHAK SATHI Logo",
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(CircleShape)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = L10n.t("app_title", language).uppercase(),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 1.sp,
-                                            color = RoyalGold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = L10n.format("greeting_farmer", language, farmerName),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = RoyalTextPrimary,
-                                            lineHeight = 22.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = L10n.t("home_subtitle", language),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = RoyalTextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(modifier = Modifier.size(48.dp)) {
-                                        IconButton(
-                                            onClick = { showNotificationsDialog = true },
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(RoyalGreenCardBg, CircleShape)
-                                                .border(1.dp, RoyalBorder, CircleShape)
-                                                .testTag("home_notifications_btn")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Notifications,
-                                                contentDescription = L10n.t("home_notifications_title", language),
-                                                tint = RoyalSoftGold
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(8.dp)
-                                                .size(9.dp)
-                                                .clip(CircleShape)
-                                                .background(RoyalGold)
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = onToggleTheme,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .background(RoyalGreenCardBg, CircleShape)
-                                            .border(1.dp, RoyalBorder, CircleShape)
-                                            .testTag("home_theme_toggle_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                            contentDescription = if (isDarkTheme) L10n.t("theme_toggle_white", language) else L10n.t("theme_toggle_black", language),
-                                            tint = RoyalTextSecondary
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = onProfileClick,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .background(RoyalGreenEmerald, CircleShape)
-                                            .border(1.5.dp, RoyalGold.copy(alpha = 0.7f), CircleShape)
-                                            .testTag("home_profile_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Person,
-                                            contentDescription = L10n.t("profile", language),
-                                            tint = RoyalTextPrimary
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Live Connectivity Status Pill + Cloud Mode Summary
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                NetworkStatusPill(
-                                    snapshot = networkStatus,
-                                    language = language,
-                                    onClick = { showNetworkDialog = true }
-                                )
-                                Surface(
-                                    color = if (isCloudConnected) RoyalSuccessBg else RoyalGreenCardBg,
-                                    border = BorderStroke(1.dp, RoyalBorder),
-                                    shape = RoundedCornerShape(20.dp),
-                                    modifier = Modifier.clickable { showNetworkDialog = true }
-                                ) {
-                                    Text(
-                                        text = if (isCloudConnected) {
-                                            "☁ " + L10n.t("cloud_sync_connected_desc", language)
-                                        } else {
-                                            "📱 Quick Login"
-                                        },
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isCloudConnected) RoyalSuccessText else RoyalSoftGold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-
-                            if (UserSessionManager.hasApprovedPartnerRole(context)) {
-                                Surface(
-                                    color = RoyalGreenEmerald,
-                                    border = BorderStroke(1.dp, RoyalGold),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clickable { onOpenPartnerDashboard() }
-                                        .testTag("home_switch_partner_btn")
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = when (language) {
-                                                AppLanguage.BENGALI -> "পার্টনার ড্যাশবোর্ডে যান (Verified Partner)"
-                                                AppLanguage.HINDI -> "पार्टनर डैशबोर्ड पर जाएँ (Verified Partner)"
-                                                AppLanguage.ENGLISH -> "Switch to Partner Dashboard (Verified)"
-                                            },
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                            contentDescription = null,
-                                            tint = RoyalSoftGold,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Language Switcher Quick Row
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AppLanguage.values().forEach { lang ->
-                                    val selected = language == lang
-                                    val shortLabel = when (lang) {
-                                        AppLanguage.BENGALI -> "বাংলা"
-                                        AppLanguage.HINDI -> "हिन्दी"
-                                        AppLanguage.ENGLISH -> "English"
-                                    }
-                                    Surface(
-                                        color = if (selected) RoyalGreenEmerald else RoyalGreenCardBg,
-                                        border = BorderStroke(
-                                            width = if (selected) 1.5.dp else 1.dp,
-                                            color = if (selected) RoyalGold else RoyalBorder
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .clickable { onLanguageChange(lang) }
-                                            .testTag("home_lang_${lang.code}")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = shortLabel,
-                                                color = if (selected) RoyalSoftGold else RoyalTextSecondary,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 13.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Working Dashboard Search Bar
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = {
-                                    Text(
-                                        text = L10n.t("dash_search_hint", language),
-                                        color = RoyalTextSecondary,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Search,
-                                        contentDescription = L10n.t("dash_search_hint", language),
-                                        tint = RoyalSoftGold
-                                    )
-                                },
-                                trailingIcon = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        IconButton(
-                                            onClick = { searchQuery = "" },
-                                            modifier = Modifier.size(48.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Clear,
-                                                contentDescription = "Clear search",
-                                                tint = RoyalTextSecondary
-                                            )
-                                        }
-                                    }
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = royalOutlinedTextFieldColors(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("home_search_input")
-                            )
-
-                            // Weather & Voice Quick Strip
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                maxItemsInEachRow = if (isNarrow) 1 else 2
-                            ) {
-                                Card(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 66.dp)
-                                        .clickable { onCardClick("weather") }
-                                        .testTag("home_weather_banner"),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = RoyalGreenCardBg),
-                                    border = BorderStroke(1.dp, RoyalBorder),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.dash_ico_weather_strip),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.size(40.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = L10n.t("home_weather", language),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = RoyalTextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = L10n.t("home_weather_sample", language),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontSize = 11.sp,
-                                                color = RoyalSoftGold,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Card(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 66.dp)
-                                        .clickable { onVoiceClick() }
-                                        .testTag("home_voice_action_card"),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = RoyalGreenCardBg),
-                                    border = BorderStroke(1.dp, RoyalBorder),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            .padding(end = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(40.dp)
-                                                .background(RoyalGreenEmerald, CircleShape)
-                                                .border(1.dp, RoyalGold.copy(alpha = 0.55f), CircleShape),
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .border(1.8.dp, LivingEarthChampagneGold, CircleShape)
+                                                .background(LivingEarthForestGreen),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Mic,
-                                                contentDescription = "Voice Input",
-                                                tint = RoyalSoftGold,
-                                                modifier = Modifier.size(20.dp)
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_krishak_sathi_logo),
+                                                contentDescription = "KRISHAK SATHI Logo",
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(CircleShape)
                                             )
                                         }
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = L10n.t("home_voice", language),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = RoyalTextPrimary,
+                                                text = L10n.t("app_title", language).uppercase(),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = 1.sp,
+                                                color = LivingEarthChampagneGold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Spacer(modifier = Modifier.height(2.dp))
                                             Text(
-                                                text = L10n.t("home_voice_hint", language),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontSize = 11.sp,
-                                                color = RoyalTextSecondary,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 2,
+                                                text = L10n.t("le_emotional_brand_msg", language),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = LivingEarthWarmIvory,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(48.dp)) {
+                                            IconButton(
+                                                onClick = { showNotificationsDialog = true },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(RoyalGreenCardBg, CircleShape)
+                                                    .border(1.dp, LivingEarthChampagneGold.copy(alpha = 0.4f), CircleShape)
+                                                    .testTag("home_notifications_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Notifications,
+                                                    contentDescription = L10n.t("home_notifications_title", language),
+                                                    tint = LivingEarthChampagneGold
+                                                )
+                                            }
+                                            if (unreadAlertCount > 0 || homeWeatherSnapshot?.imdAlertSummary?.isNotBlank() == true) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(8.dp)
+                                                        .size(9.dp)
+                                                        .clip(CircleShape)
+                                                        .background(LivingEarthChampagneGold)
+                                                )
+                                            }
+                                        }
+
+                                        IconButton(
+                                            onClick = onToggleTheme,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .background(RoyalGreenCardBg, CircleShape)
+                                                .border(1.dp, RoyalBorder, CircleShape)
+                                                .testTag("home_theme_toggle_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                                contentDescription = if (isDarkTheme) L10n.t("theme_toggle_white", language) else L10n.t("theme_toggle_black", language),
+                                                tint = LivingEarthSoftMint
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = onProfileClick,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .background(LivingEarthEmerald, CircleShape)
+                                                .border(1.5.dp, LivingEarthChampagneGold.copy(alpha = 0.75f), CircleShape)
+                                                .testTag("home_profile_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Person,
+                                                contentDescription = L10n.t("profile", language),
+                                                tint = LivingEarthPureWhite
                                             )
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
 
-                // Offline Mode Banner when connectivity drops
-                if (!networkStatus.isOnline) {
-                    item {
-                        OfflineModeBanner(
-                            language = language,
-                            onRetryCheck = { NetworkConnectivityMonitor.refreshNow(context) },
-                            modifier = Modifier.padding(horizontal = horizontalPad)
-                        )
-                    }
-                }
+                                // Personalized Warm Time-of-Day Greeting
+                                Text(
+                                    text = buildString {
+                                        if (cleanFarmerName.isNotEmpty()) {
+                                            append(cleanFarmerName)
+                                            append(" — ")
+                                        }
+                                        append(L10n.t(timeGreetingKey, language))
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = LivingEarthPureWhite,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("home_greeting_text")
+                                )
 
-                // 2. Royal Green Luxury Agricultural Hero & Promo Carousel (hidden during search)
-                if (normalizedQuery.isBlank()) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.65f)),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = horizontalPad, vertical = 2.dp)
-                                .clickable { onOpenPlantKingdom() }
-                                .testTag("home_luxury_hero_banner")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(172.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_royal_agri_hero_1795520197823),
-                                    contentDescription = "KRISHAK SATHI Hero",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = listOf(
-                                                    Color(0xE6042A1D),
-                                                    Color(0x99064E3B),
-                                                    Color(0x33064E3B)
-                                                )
-                                            )
-                                        )
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.SpaceBetween
+                                // Connectivity Status & Cloud Sync Pill
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    NetworkStatusPill(
+                                        snapshot = networkStatus,
+                                        language = language,
+                                        onClick = { showNetworkDialog = true }
+                                    )
                                     Surface(
-                                        color = RoyalGold.copy(alpha = 0.22f),
-                                        border = BorderStroke(1.dp, RoyalGold),
-                                        shape = RoundedCornerShape(8.dp)
+                                        color = if (isCloudConnected) RoyalSuccessBg else RoyalGreenCardBg,
+                                        border = BorderStroke(1.dp, RoyalBorder),
+                                        shape = RoundedCornerShape(20.dp),
+                                        modifier = Modifier.clickable { showNetworkDialog = true }
                                     ) {
                                         Text(
-                                            text = "KRISHAK SATHI",
-                                            color = RoyalSoftGold,
+                                            text = if (isCloudConnected) {
+                                                "☁ " + L10n.t("cloud_sync_connected_desc", language)
+                                            } else {
+                                                "📱 Quick Login"
+                                            },
                                             fontSize = 10.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 1.sp,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isCloudConnected) RoyalSuccessText else LivingEarthChampagneGold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            text = L10n.t("home_hero_tagline", language),
-                                            color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 18.sp,
-                                            lineHeight = 23.sp,
-                                            maxLines = 2
-                                        )
-                                        Surface(
-                                            color = RoyalGreenEmerald,
-                                            border = BorderStroke(1.dp, RoyalGold),
-                                            shape = RoundedCornerShape(10.dp)
+                                }
+
+                                if (UserSessionManager.hasApprovedPartnerRole(context)) {
+                                    Surface(
+                                        color = LivingEarthEmerald,
+                                        border = BorderStroke(1.dp, LivingEarthChampagneGold),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable { onOpenPartnerDashboard() }
+                                            .testTag("home_switch_partner_btn")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
+                                            Text(
+                                                text = when (language) {
+                                                    AppLanguage.BENGALI -> "পার্টনার ড্যাশবোর্ডে যান (Verified Partner)"
+                                                    AppLanguage.HINDI -> "पार्टनर डैशबोर्ड पर जाएँ (Verified Partner)"
+                                                    AppLanguage.ENGLISH -> "Switch to Partner Dashboard (Verified)"
+                                                },
+                                                color = LivingEarthPureWhite,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                contentDescription = null,
+                                                tint = LivingEarthChampagneGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Language Switcher Quick Row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AppLanguage.values().forEach { lang ->
+                                        val selected = language == lang
+                                        val shortLabel = when (lang) {
+                                            AppLanguage.BENGALI -> "বাংলা"
+                                            AppLanguage.HINDI -> "हिन्दी"
+                                            AppLanguage.ENGLISH -> "English"
+                                        }
+                                        Surface(
+                                            color = if (selected) LivingEarthEmerald else RoyalGreenCardBg,
+                                            border = BorderStroke(
+                                                width = if (selected) 1.5.dp else 1.dp,
+                                                color = if (selected) LivingEarthChampagneGold else RoyalBorder
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 44.dp)
+                                                .clickable { onLanguageChange(lang) }
+                                                .testTag("home_lang_${lang.code}")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
                                                 Text(
-                                                    text = L10n.t("home_hero_cta", language),
-                                                    color = RoyalSoftGold,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                                    contentDescription = null,
-                                                    tint = RoyalSoftGold,
-                                                    modifier = Modifier.size(14.dp)
+                                                    text = shortLabel,
+                                                    color = if (selected) LivingEarthChampagneGold else LivingEarthSoftMint,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    fontSize = 13.sp
                                                 )
                                             }
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
 
-                    // Real Farmer My Crops Summary Card (backed by FirestoreRepository local + cloud sync)
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, RoyalBorder),
-                            colors = CardDefaults.cardColors(containerColor = RoyalGreenCardBg),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = horizontalPad)
-                                .testTag("home_my_crops_summary_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = L10n.t("home_my_crops_summary_title", language),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
-                                        color = RoyalSoftGold
-                                    )
-                                    Surface(
-                                        color = RoyalGreenSecondaryBg,
-                                        border = BorderStroke(1.dp, RoyalBorder),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
+                                // Search Bar across Services & Crops
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = {
                                         Text(
-                                            text = "${farmerCrops.size}",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = RoyalGold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                if (farmerCrops.isEmpty()) {
-                                    Text(
-                                        text = L10n.t("home_my_crops_empty", language),
-                                        fontSize = 12.sp,
-                                        color = RoyalTextSecondary
-                                    )
-                                } else {
-                                    Text(
-                                        text = L10n.format("home_my_crops_count", language, farmerCrops.size),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = RoyalTextPrimary
-                                    )
-                                    val previewNames = farmerCrops.take(3).joinToString(" • ") { fc ->
-                                        if (fc.variety.isNotBlank()) "${fc.cropName} (${fc.variety})" else fc.cropName
-                                    }
-                                    if (previewNames.isNotBlank()) {
-                                        Text(
-                                            text = previewNames,
-                                            fontSize = 11.5.sp,
-                                            color = RoyalSoftGold,
+                                            text = L10n.t("dash_search_hint", language),
+                                            color = RoyalTextSecondary,
+                                            fontSize = 13.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = { onCardClick("crops") },
-                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGreenEmerald),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
-                                    ) {
-                                        Text(
-                                            text = L10n.t("home_my_crops_open_btn", language),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = L10n.t("dash_search_hint", language),
+                                            tint = LivingEarthChampagneGold
                                         )
-                                    }
-                                    Button(
-                                        onClick = onAddCropClick,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = RoyalGold,
-                                            contentColor = RoyalGreenSecondaryBg
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
-                                    ) {
-                                        Text(
-                                            text = L10n.t("home_my_crops_add_btn", language),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
+                                    },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { searchQuery = "" },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Clear,
+                                                    contentDescription = "Clear search",
+                                                    tint = RoyalTextSecondary
+                                                )
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = royalOutlinedTextFieldColors(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("home_search_input")
+                                )
                             }
                         }
                     }
 
-                    item {
-                        PromoBannerCarousel(
-                            currentLanguage = language,
-                            onCardClick = onCardClick,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
+                    // Offline Mode Banner when connectivity drops
+                    if (!networkStatus.isOnline) {
+                        item {
+                            OfflineModeBanner(
+                                language = language,
+                                onRetryCheck = { NetworkConnectivityMonitor.refreshNow(context) },
+                                modifier = Modifier.padding(horizontal = horizontalPad)
+                            )
+                        }
                     }
-                }
 
-                // 3. Verified Expert Consultation Showcase Preview
-                if (normalizedQuery.isBlank()) {
-                    item {
-                        ExpertHomeShowcaseSection(
-                            experts = verifiedExperts,
-                            language = language,
-                            horizontalPad = horizontalPad,
-                            isDarkTheme = isDarkTheme,
-                            onViewAllExperts = onNavigateExperts,
-                            onTalkExpert = { onCardClick("expert") }
-                        )
+                    // 2. Photographic Living Earth Hero, Farmer's Daily Companion, Sathi AI & 12 Core Services
+                    if (normalizedQuery.isBlank()) {
+                        item {
+                            LivingEarthHeroBanner(
+                                language = language,
+                                horizontalPad = horizontalPad,
+                                onAskSathiClick = { onCardClick("ai") },
+                                onViewMyFarmClick = { onCardClick("crops") },
+                                onBannerClick = { onOpenPlantKingdom() }
+                            )
+                        }
+
+                        item {
+                            FarmerDailyCompanionPanel(
+                                language = language,
+                                horizontalPad = horizontalPad,
+                                isDarkTheme = isDarkTheme,
+                                weatherSnapshot = homeWeatherSnapshot,
+                                farmPlots = farmPlots,
+                                farmerCrops = farmerCrops,
+                                calendarTasks = calendarTasks,
+                                inboxAlerts = inboxAlerts,
+                                onWeatherClick = { onCardClick("weather") },
+                                onOpenMyFarmClick = { onCardClick("crops") },
+                                onAddCropClick = onAddCropClick
+                            )
+                        }
+
+                        item {
+                            SathiAiCompanionPanel(
+                                language = language,
+                                horizontalPad = horizontalPad,
+                                isDarkTheme = isDarkTheme,
+                                onVoiceAskClick = onVoiceClick,
+                                onPhotoCheckClick = { onCardClick("problem") },
+                                onQuickActionClick = { routeId -> onCardClick(routeId) },
+                                onAskWithPrompt = onOpenSathiWithPrompt
+                            )
+                        }
+
+                        item {
+                            PromoBannerCarousel(
+                                currentLanguage = language,
+                                onCardClick = onCardClick,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
                     }
-                }
 
                 // 4. Empty search notice if query yields nothing
                 if (normalizedQuery.isNotBlank() && filteredSections.isEmpty() && filteredExtraTools.isEmpty()) {
@@ -1163,7 +969,7 @@ fun SimpleHomeScreen(
                         )
                         val updates = listOf(
                             Triple("home_update_1_tag", "home_update_1_title", "home_update_1_desc") to "market",
-                            Triple("home_update_2_tag", "home_update_2_title", "home_update_2_desc") to "govt_info",
+                            Triple("home_update_2_tag", "home_update_2_title", "home_update_2_desc") to "govt_schemes",
                             Triple("home_update_3_tag", "home_update_3_title", "home_update_3_desc") to "medicine"
                         )
                         updates.forEach { (keys, targetCardId) ->
@@ -1343,7 +1149,8 @@ fun SimpleHomeScreen(
                         onNavigateGovtInfo = onNavigateGovtInfo,
                         onNavigateExperts = onNavigateExperts,
                         onNavigateFaq = onNavigateFaq,
-                        onNavigateLeadingFarmers = onNavigateLeadingFarmers
+                        onNavigateLeadingFarmers = onNavigateLeadingFarmers,
+                        onNavigateAgriEvents = onOpenAgriEvents
                     )
                 }
             }
@@ -1385,12 +1192,20 @@ fun SimpleHomeScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val notifs = listOf(
-                        Triple("notif_weather_title", "notif_weather_desc", "weather"),
-                        Triple("notif_mandi_title", "notif_mandi_desc", "market"),
-                        Triple("notif_scheme_title", "notif_scheme_desc", "govt_schemes")
+                    val weatherTitle = homeWeatherSnapshot?.let { ws ->
+                        "${L10n.t("home_weather", language)}: ${ws.regionLabel}"
+                    } ?: L10n.t("home_weather", language)
+                    val weatherDesc = homeWeatherSnapshot?.advisorySummary?.takeIf { it.isNotBlank() }
+                        ?: L10n.t("home_weather_tap_prompt", language)
+                    val roomItems = inboxAlerts.take(2).map { alert ->
+                        Triple(alert.title, alert.body, "crops")
+                    }
+                    val notifs = roomItems + listOf(
+                        Triple(weatherTitle, weatherDesc, "weather"),
+                        Triple(L10n.t("notif_mandi_title", language), L10n.t("notif_mandi_desc", language), "market"),
+                        Triple(L10n.t("notif_scheme_title", language), L10n.t("notif_scheme_desc", language), "govt_schemes")
                     )
-                    notifs.forEach { (titleKey, descKey, routeId) ->
+                    notifs.forEach { (titleText, descText, routeId) ->
                         Surface(
                             color = RoyalGreenSecondaryBg,
                             border = BorderStroke(1.dp, RoyalBorder),
@@ -1404,14 +1219,14 @@ fun SimpleHomeScreen(
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
-                                    text = L10n.t(titleKey, language),
+                                    text = titleText,
                                     color = RoyalSoftGold,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = L10n.t(descKey, language),
+                                    text = descText,
                                     color = RoyalTextSecondary,
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp

@@ -22,9 +22,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -88,6 +90,8 @@ fun AdminPartnerApprovalsPanel(
     var approveAdminNote by remember { mutableStateOf("") }
     var rejectTarget by remember { mutableStateOf<PartnerRegistration?>(null) }
     var rejectReason by remember { mutableStateOf("") }
+    var suspendTarget by remember { mutableStateOf<PartnerRegistration?>(null) }
+    var suspendReason by remember { mutableStateOf("") }
 
     val filtered = remember(registrations, selectedStatusFilter) {
         if (selectedStatusFilter == "ALL") {
@@ -117,7 +121,8 @@ fun AdminPartnerApprovalsPanel(
                     PartnerRegistrationStatus.PENDING.code to PartnerRegistrationStatus.PENDING.getLabel(currentLanguage),
                     PartnerRegistrationStatus.UNDER_REVIEW.code to PartnerRegistrationStatus.UNDER_REVIEW.getLabel(currentLanguage),
                     PartnerRegistrationStatus.APPROVED.code to PartnerRegistrationStatus.APPROVED.getLabel(currentLanguage),
-                    PartnerRegistrationStatus.REJECTED.code to PartnerRegistrationStatus.REJECTED.getLabel(currentLanguage)
+                    PartnerRegistrationStatus.REJECTED.code to PartnerRegistrationStatus.REJECTED.getLabel(currentLanguage),
+                    PartnerRegistrationStatus.SUSPENDED.code to PartnerRegistrationStatus.SUSPENDED.getLabel(currentLanguage)
                 )
                 items(filterChips) { (code, label) ->
                     FilterChip(
@@ -190,7 +195,8 @@ fun AdminPartnerApprovalsPanel(
                             Surface(
                                 color = when (statusEnum) {
                                     PartnerRegistrationStatus.APPROVED -> RoyalSuccessBg
-                                    PartnerRegistrationStatus.REJECTED -> com.example.ui.theme.RoyalAlertBg
+                                    PartnerRegistrationStatus.REJECTED,
+                                    PartnerRegistrationStatus.SUSPENDED -> com.example.ui.theme.RoyalAlertBg
                                     else -> RoyalWarningBg
                                 },
                                 shape = RoundedCornerShape(8.dp)
@@ -201,7 +207,8 @@ fun AdminPartnerApprovalsPanel(
                                     fontWeight = FontWeight.Bold,
                                     color = when (statusEnum) {
                                         PartnerRegistrationStatus.APPROVED -> RoyalSuccessText
-                                        PartnerRegistrationStatus.REJECTED -> AgriAlertRed
+                                        PartnerRegistrationStatus.REJECTED,
+                                        PartnerRegistrationStatus.SUSPENDED -> AgriAlertRed
                                         else -> RoyalGold
                                     },
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -209,10 +216,21 @@ fun AdminPartnerApprovalsPanel(
                             }
                         }
 
+                        val locationSummary = listOf(reg.businessLocation, reg.cityOrTown, reg.district)
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .joinToString(", ")
                         Text(
-                            text = "${reg.businessLocation}, ${reg.district} • ${reg.serviceArea} (${reg.serviceRadiusKm} km)",
+                            text = "$locationSummary • ${reg.serviceArea} (${reg.serviceRadiusKm} km)",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (reg.expertiseSummary.isNotBlank() || reg.qualifications.isNotBlank()) {
+                            Text(
+                                text = listOf(reg.qualifications, reg.expertiseSummary).filter { it.isNotBlank() }.joinToString(" — "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (reg.licenseNumber.isNotBlank() || reg.verificationDocumentNames.isNotEmpty()) {
                             Text(
                                 text = "${reg.documentType}: ${reg.licenseNumber.ifBlank { "-" }} | Files: ${reg.verificationDocumentNames.joinToString(", ").ifBlank { "None" }}",
@@ -310,26 +328,85 @@ fun AdminPartnerApprovalsPanel(
                                 )
                             }
 
-                            OutlinedButton(
-                                onClick = {
-                                    rejectTarget = reg
-                                    rejectReason = ""
-                                },
-                                border = BorderStroke(1.dp, AgriAlertRed.copy(alpha = 0.6f)),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("admin_partner_reject_btn_${reg.id}")
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = null, tint = AgriAlertRed, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    when (currentLanguage) {
-                                        AppLanguage.BENGALI -> "বাতিল"
-                                        AppLanguage.HINDI -> "अस्वीकार"
-                                        AppLanguage.ENGLISH -> "Reject"
+                            if (statusEnum == PartnerRegistrationStatus.APPROVED) {
+                                OutlinedButton(
+                                    onClick = {
+                                        suspendTarget = reg
+                                        suspendReason = ""
                                     },
-                                    color = AgriAlertRed
-                                )
+                                    border = BorderStroke(1.dp, AgriAlertRed.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_partner_suspend_btn_${reg.id}")
+                                ) {
+                                    Icon(Icons.Default.Block, contentDescription = null, tint = AgriAlertRed, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "স্থগিত করুন"
+                                            AppLanguage.HINDI -> "निलंबित करें"
+                                            AppLanguage.ENGLISH -> "Suspend"
+                                        },
+                                        color = AgriAlertRed
+                                    )
+                                }
+                            } else if (statusEnum == PartnerRegistrationStatus.SUSPENDED) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            try {
+                                                val res = partnerRepository.adminUnsuspendPartner(
+                                                    regId = reg.id,
+                                                    adminEmail = adminEmail,
+                                                    callerIsAdmin = UserSessionManager.isAdmin(context)
+                                                )
+                                                Toast.makeText(
+                                                    context,
+                                                    if (res.isSuccess) "${reg.businessName} restored" else (res.exceptionOrNull()?.localizedMessage ?: "Failed"),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary, contentColor = Color.White),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_partner_unsuspend_btn_${reg.id}")
+                                ) {
+                                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "পুনরায় সক্রিয় করুন"
+                                            AppLanguage.HINDI -> "पुनः सक्रिय करें"
+                                            AppLanguage.ENGLISH -> "Unsuspend"
+                                        }
+                                    )
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        rejectTarget = reg
+                                        rejectReason = ""
+                                    },
+                                    border = BorderStroke(1.dp, AgriAlertRed.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_partner_reject_btn_${reg.id}")
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = null, tint = AgriAlertRed, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "বাতিল"
+                                            AppLanguage.HINDI -> "अस्वीकार"
+                                            AppLanguage.ENGLISH -> "Reject"
+                                        },
+                                        color = AgriAlertRed
+                                    )
+                                }
                             }
                         }
                     }
@@ -529,6 +606,91 @@ fun AdminPartnerApprovalsPanel(
             },
             dismissButton = {
                 TextButton(onClick = { rejectTarget = null }) {
+                    Text(
+                        when (currentLanguage) {
+                            AppLanguage.BENGALI -> "ফিরে যান"
+                            AppLanguage.HINDI -> "रद्द करें"
+                            AppLanguage.ENGLISH -> "Cancel"
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    suspendTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { suspendTarget = null },
+            title = {
+                Text(
+                    when (currentLanguage) {
+                        AppLanguage.BENGALI -> "পার্টনার স্থগিত করুন"
+                        AppLanguage.HINDI -> "पार्टनर निलंबित करें"
+                        AppLanguage.ENGLISH -> "Suspend Partner Account"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = suspendReason,
+                    onValueChange = { suspendReason = it },
+                    label = {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "স্থগিতের কারণ লিখুন *"
+                                AppLanguage.HINDI -> "निलंबन का कारण लिखें *"
+                                AppLanguage.ENGLISH -> "Suspension Reason *"
+                            }
+                        )
+                    },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_partner_suspend_reason_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = suspendReason.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val res = partnerRepository.adminSuspendPartner(
+                                    regId = target.id,
+                                    reason = suspendReason,
+                                    adminEmail = adminEmail,
+                                    callerIsAdmin = UserSessionManager.isAdmin(context)
+                                )
+                                if (res.isSuccess) {
+                                    suspendTarget = null
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        res.exceptionOrNull()?.localizedMessage ?: "Failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AgriAlertRed, contentColor = Color.White),
+                    modifier = Modifier.testTag("admin_partner_confirm_suspend_btn")
+                ) {
+                    Text(
+                        when (currentLanguage) {
+                            AppLanguage.BENGALI -> "স্থগিত নিশ্চিত করুন"
+                            AppLanguage.HINDI -> "निलंबन की पुष्टि करें"
+                            AppLanguage.ENGLISH -> "Confirm Suspend"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { suspendTarget = null }) {
                     Text(
                         when (currentLanguage) {
                             AppLanguage.BENGALI -> "ফিরে যান"

@@ -2,12 +2,14 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.datasource.AdminMediaReviewStore
 import com.example.data.datasource.BotanicalPhotoStage
@@ -249,8 +251,9 @@ class ProductionUpgradesTest {
         composeRule.onNodeWithTag("plant_regional_suitability_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("plant_varieties_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("plant_sapling_verification_disclaimer").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Himsagar", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("plant_action_bar_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("plant_variety_chip_mango_himsagar").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("plant_detail_lazy_column").performScrollToNode(hasTestTag("plant_action_bar_card"))
+        composeRule.onNodeWithTag("plant_action_bar_card").assertIsDisplayed()
         composeRule.onNodeWithTag("plant_action_inquiry_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("plant_action_call_btn").assertIsDisplayed()
     }

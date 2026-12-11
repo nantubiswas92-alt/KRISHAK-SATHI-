@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Emerald & Champagne Gold Shield -->
+    <path android:pathData="M16,3.5L6.5,7.2v7.8c0,6.2 4.1,11.6 9.5,13.5c5.4,-1.9 9.5,-7.3 9.5,-13.5V7.2L16,3.5z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="6.5" android:startY="3.5" android:endX="25.5" android:endY="28.5" android:type="linear">
+                <item android:color="#22684C" android:offset="0.0"/>
+                <item android:color="#102D23" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M16,3.5L6.5,7.2v7.8c0,6.2 4.1,11.6 9.5,13.5c5.4,-1.9 9.5,-7.3 9.5,-13.5V7.2L16,3.5z"
+        android:strokeWidth="1.4"
+        android:strokeColor="#D6B85D" />
+    <!-- Gold lock/check mark inside shield -->
+    <path
+        android:pathData="M12,16.2l2.8,2.8l5.6,-6"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F3DD8C"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

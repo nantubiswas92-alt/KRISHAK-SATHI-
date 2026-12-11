@@ -475,16 +475,18 @@ class ExampleRobolectricTest {
       .build()
     val dao = db.expertConsultationDao()
 
-    // 1. Verify 15 Specialist Categories
+    // 1. Verify 20 Specialist Categories + Legacy Key Compatibility
     val categories = com.example.data.local.entity.ExpertCategories.ALL_CATEGORIES
-    assertEquals(15, categories.size)
+    assertEquals(20, categories.size)
     val plantDisease = categories.find { it.key == com.example.data.local.entity.ExpertCategories.PLANT_DISEASE }
     assertNotNull(plantDisease)
     assertEquals("উদ্ভিদ রোগ বিশেষজ্ঞ", plantDisease?.bengaliName)
 
-    val potatoSpec = categories.find { it.key == com.example.data.local.entity.ExpertCategories.POTATO_SPECIALIST }
-    assertNotNull(potatoSpec)
-    assertEquals("আলু চাষ বিশেষজ্ঞ", potatoSpec?.bengaliName)
+    val potatoDisplayName = com.example.data.local.entity.ExpertCategories.findDisplayName(
+      com.example.data.local.entity.ExpertCategories.POTATO_SPECIALIST,
+      com.example.data.model.AppLanguage.BENGALI
+    )
+    assertEquals("আলু চাষ বিশেষজ্ঞ", potatoDisplayName)
 
     // 2. Insert experts: one verified and one pending
     val expert1 = com.example.data.local.entity.ExpertEntity(

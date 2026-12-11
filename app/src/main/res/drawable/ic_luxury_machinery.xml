@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Tractor cabin & hood -->
+    <path android:pathData="M8,16h13l2,4H6z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="6" android:startY="16" android:endX="23" android:endY="20" android:type="linear">
+                <item android:color="#2E7D5C" android:offset="0.0"/>
+                <item android:color="#183F30" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M8,10h7v6H8z"
+        android:fillColor="#1B4D3A"
+        android:strokeWidth="1.2"
+        android:strokeColor="#D6B85D"/>
+    <!-- Exhaust stack -->
+    <path android:pathData="M18,11h2v5h-2z" android:fillColor="#D6B85D"/>
+    <!-- Rear wheel -->
+    <path android:pathData="M10.5,17a5.5,5.5 0,1 1,0 11a5.5,5.5 0,1 1,0 -11z" android:fillColor="#102D23" android:strokeWidth="2" android:strokeColor="#D6B85D"/>
+    <path android:pathData="M10.5,20.5a2,2 0,1 1,0 4a2,2 0,1 1,0 -4z" android:fillColor="#F0D887"/>
+    <!-- Front wheel -->
+    <path android:pathData="M23.5,20a3.8,3.8 0,1 1,0 7.6a3.8,3.8 0,1 1,0 -7.6z" android:fillColor="#102D23" android:strokeWidth="1.6" android:strokeColor="#D6B85D"/>
+    <path android:pathData="M23.5,22.4a1.4,1.4 0,1 1,0 2.8a1.4,1.4 0,1 1,0 -2.8z" android:fillColor="#F0D887"/>
+</vector>

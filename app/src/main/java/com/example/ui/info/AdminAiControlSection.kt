@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +67,7 @@ import com.example.data.datasource.TrustedAgriKnowledgeCatalog
 import com.example.data.local.entity.AiKnowledgeDocEntity
 import com.example.data.local.session.UserSessionManager
 import com.example.data.model.AiAdminConfig
+import com.example.data.model.AiDailyStatsSnapshot
 import com.example.data.model.AiProviderHealth
 import com.example.data.model.AiProviderKind
 import com.example.data.model.AppLanguage
@@ -101,6 +103,7 @@ fun AdminAiControlSection(
 
     val currentConfig by repo.configState.collectAsState()
     val statusSnapshot by repo.statusState.collectAsState()
+    val dailyStats by repo.observeDailyStats().collectAsState(initial = AiDailyStatsSnapshot())
     val customDocs by repo.observeCustomKnowledgeDocs().collectAsState(initial = emptyList())
     val telemetryLogs by repo.observeTelemetry(80).collectAsState(initial = emptyList())
     val feedbackList by repo.observeFeedback(80).collectAsState(initial = emptyList())
@@ -111,13 +114,18 @@ fun AdminAiControlSection(
     var primaryProvider by remember(currentConfig.primaryProvider) { mutableStateOf(currentConfig.primaryProvider) }
     var backupEnabled by remember(currentConfig.backupProviderEnabled) { mutableStateOf(currentConfig.backupProviderEnabled) }
     var geminiModel by remember(currentConfig.geminiModelName) { mutableStateOf(currentConfig.geminiModelName) }
+    var fallbackGeminiModel by remember(currentConfig.fallbackGeminiModelName) { mutableStateOf(currentConfig.fallbackGeminiModelName) }
     var openAiModel by remember(currentConfig.openAiModelName) { mutableStateOf(currentConfig.openAiModelName) }
     var openAiProxyUrl by remember(currentConfig.openAiProxyUrl) { mutableStateOf(currentConfig.openAiProxyUrl) }
     var timeoutMsText by remember(currentConfig.timeoutMs) { mutableStateOf(currentConfig.timeoutMs.toString()) }
+    var fallbackTimeoutMsText by remember(currentConfig.fallbackTimeoutMs) { mutableStateOf(currentConfig.fallbackTimeoutMs.toString()) }
     var ratePerMinText by remember(currentConfig.rateLimitPerMinute) { mutableStateOf(currentConfig.rateLimitPerMinute.toString()) }
     var dailyQuotaText by remember(currentConfig.dailyQuotaPerUser) { mutableStateOf(currentConfig.dailyQuotaPerUser.toString()) }
+    var monthlyBudgetText by remember(currentConfig.monthlyBudgetUsd) { mutableStateOf(currentConfig.monthlyBudgetUsd.toString()) }
+    var budgetAlertPercentText by remember(currentConfig.budgetAlertPercent) { mutableStateOf(currentConfig.budgetAlertPercent.toString()) }
     var enableRag by remember(currentConfig.enableRagCitations) { mutableStateOf(currentConfig.enableRagCitations) }
     var enableWeather by remember(currentConfig.enableWeatherContext) { mutableStateOf(currentConfig.enableWeatherContext) }
+    var enableCache by remember(currentConfig.enableResponseCache) { mutableStateOf(currentConfig.enableResponseCache) }
 
     var showAddKnowledgeDialog by remember { mutableStateOf(false) }
 
@@ -159,7 +167,7 @@ fun AdminAiControlSection(
                             color = RoyalSoftGold
                         )
                         Text(
-                            text = "Gemini Primary • OpenAI Server Proxy Backup • RAG & Telemetry",
+                            text = "Free-First Gemini (${currentConfig.geminiModelName} -> ${currentConfig.fallbackGeminiModelName}) • Backup • Budget",
                             fontSize = 11.sp,
                             color = RoyalTextSecondary
                         )
@@ -189,6 +197,30 @@ fun AdminAiControlSection(
             ) {
                 ProviderStatusChip("Gemini: ${statusSnapshot.geminiHealth.name}", statusSnapshot.geminiHealth)
                 ProviderStatusChip("OpenAI Backup: ${statusSnapshot.openAiHealth.name}", statusSnapshot.openAiHealth)
+            }
+
+            if (dailyStats.budgetAlertTriggered) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = RoyalAlertBg,
+                    border = BorderStroke(1.dp, RoyalAlertText.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_ai_budget_alert_banner")
+                ) {
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "⚠️ AI Budget Alert: %d%% of monthly cap ($%.2f) used this month.",
+                            dailyStats.budgetUsedPercent,
+                            currentConfig.monthlyBudgetUsd
+                        ),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = RoyalAlertText,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
             }
 
             // Tab selector chips
@@ -287,20 +319,25 @@ fun AdminAiControlSection(
                         Switch(checked = backupEnabled, onCheckedChange = { backupEnabled = it })
                     }
 
-                    OutlinedTextField(
-                        value = geminiModel,
-                        onValueChange = { geminiModel = it },
-                        label = { Text("Gemini Model (e.g. gemini-3.8-flash)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = openAiModel,
-                        onValueChange = { openAiModel = it },
-                        label = { Text("OpenAI Backup Model (e.g. gpt-4o-mini)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = geminiModel,
+                            onValueChange = { geminiModel = it },
+                            label = { Text("Primary Gemini") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp)
+                        )
+                        OutlinedTextField(
+                            value = fallbackGeminiModel,
+                            onValueChange = { fallbackGeminiModel = it },
+                            label = { Text("Fallback Gemini") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(min = 0.dp)
+                                .testTag("admin_fallback_gemini_model_input")
+                        )
+                    }
                     OutlinedTextField(
                         value = openAiProxyUrl,
                         onValueChange = { openAiProxyUrl = it },
@@ -314,25 +351,56 @@ fun AdminAiControlSection(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
+                            value = openAiModel,
+                            onValueChange = { openAiModel = it },
+                            label = { Text("OpenAI Model") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp)
+                        )
+                        OutlinedTextField(
                             value = timeoutMsText,
                             onValueChange = { timeoutMsText = it.filter { c -> c.isDigit() } },
                             label = { Text("Timeout ms") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp)
                         )
+                        OutlinedTextField(
+                            value = fallbackTimeoutMsText,
+                            onValueChange = { fallbackTimeoutMsText = it.filter { c -> c.isDigit() } },
+                            label = { Text("Fallback ms") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp)
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = ratePerMinText,
                             onValueChange = { ratePerMinText = it.filter { c -> c.isDigit() } },
-                            label = { Text("Req / min") },
+                            label = { Text("Req/m") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp)
                         )
                         OutlinedTextField(
                             value = dailyQuotaText,
                             onValueChange = { dailyQuotaText = it.filter { c -> c.isDigit() } },
-                            label = { Text("Daily Cap") },
+                            label = { Text("Daily") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp)
+                        )
+                        OutlinedTextField(
+                            value = monthlyBudgetText,
+                            onValueChange = { monthlyBudgetText = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Budget $") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp)
+                        )
+                        OutlinedTextField(
+                            value = budgetAlertPercentText,
+                            onValueChange = { budgetAlertPercentText = it.filter { c -> c.isDigit() } },
+                            label = { Text("Alert %") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp)
                         )
                     }
 
@@ -341,16 +409,18 @@ fun AdminAiControlSection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("RAG Grounded Citations", fontSize = 13.sp, color = RoyalTextPrimary)
+                        Text("RAG Citations", fontSize = 12.sp, color = RoyalTextPrimary)
                         Switch(checked = enableRag, onCheckedChange = { enableRag = it })
+                        Text("Weather", fontSize = 12.sp, color = RoyalTextPrimary)
+                        Switch(checked = enableWeather, onCheckedChange = { enableWeather = it })
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Regional Weather Context", fontSize = 13.sp, color = RoyalTextPrimary)
-                        Switch(checked = enableWeather, onCheckedChange = { enableWeather = it })
+                        Text("Stateless FAQ Response Cache", fontSize = 13.sp, color = RoyalTextPrimary)
+                        Switch(checked = enableCache, onCheckedChange = { enableCache = it })
                     }
 
                     Button(
@@ -359,15 +429,20 @@ fun AdminAiControlSection(
                             val newCfg = AiAdminConfig(
                                 primaryProvider = primaryProvider,
                                 backupProviderEnabled = backupEnabled,
-                                geminiModelName = geminiModel.ifBlank { "gemini-3.8-flash" },
+                                geminiModelName = geminiModel.ifBlank { "gemini-4-hydrogen" },
+                                fallbackGeminiModelName = fallbackGeminiModel.ifBlank { "gemini-3.5-flash-lite" },
                                 openAiModelName = openAiModel.ifBlank { "gpt-4o-mini" },
                                 openAiProxyUrl = openAiProxyUrl.trim(),
-                                timeoutMs = (timeoutMsText.toLongOrNull() ?: 35_000L).coerceIn(5_000L, 60_000L),
+                                timeoutMs = (timeoutMsText.toLongOrNull() ?: 25_000L).coerceIn(5_000L, 60_000L),
+                                fallbackTimeoutMs = (fallbackTimeoutMsText.toLongOrNull() ?: 35_000L).coerceIn(5_000L, 60_000L),
                                 maxRetriesPerProvider = 1,
                                 rateLimitPerMinute = (ratePerMinText.toIntOrNull() ?: 8).coerceIn(1, 60),
                                 dailyQuotaPerUser = (dailyQuotaText.toIntOrNull() ?: 80).coerceIn(5, 500),
+                                monthlyBudgetUsd = (monthlyBudgetText.toDoubleOrNull() ?: 5.0).coerceIn(0.0, 500.0),
+                                budgetAlertPercent = (budgetAlertPercentText.toIntOrNull() ?: 80).coerceIn(10, 100),
                                 enableRagCitations = enableRag,
-                                enableWeatherContext = enableWeather
+                                enableWeatherContext = enableWeather,
+                                enableResponseCache = enableCache
                             )
                             coroutineScope.launch {
                                 val res = repo.saveAdminConfig(newCfg, email)
@@ -416,6 +491,19 @@ fun AdminAiControlSection(
                             Text(
                                 text = String.format(
                                     Locale.US,
+                                    "Today: %d calls • Cache Hits: %d • 30d Budget: %d%% ($%.4f)",
+                                    dailyStats.requestsToday,
+                                    dailyStats.cacheHitsToday,
+                                    dailyStats.budgetUsedPercent,
+                                    dailyStats.estimatedCostMonthUsd
+                                ),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = RoyalTextPrimary
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.US,
                                     "Avg Latency: %d ms  •  Est. Tokens: %d  •  Est. Cost: $%.4f",
                                     avgLatency,
                                     totalTokens,
@@ -438,14 +526,14 @@ fun AdminAiControlSection(
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
                                     Text(
-                                        text = "${log.providerUsed}${if (log.fallbackUsed) " (FAILOVER)" else ""} • ${log.assistantMode}${if (log.cropId.isNotBlank()) " [${log.cropId}]" else ""}",
+                                        text = "${log.providerUsed} (${log.modelUsed})${if (log.fallbackUsed) " [FAILOVER]" else ""} • ${log.assistantMode}${if (log.cropId.isNotBlank()) " [${log.cropId}]" else ""}",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (log.success) RoyalTextPrimary else RoyalAlertText
                                     )
                                     Text(
                                         text = "${log.latencyMs}ms • ${log.estimatedTokens} tok" +
-                                            if (!log.success) " • ${log.errorCode}: ${log.errorSummary}" else "",
+                                            if (!log.success || log.errorCode == "CACHE_HIT") " • ${log.errorCode}: ${log.errorSummary}" else "",
                                         fontSize = 11.sp,
                                         color = RoyalTextSecondary,
                                         maxLines = 2,
@@ -454,11 +542,29 @@ fun AdminAiControlSection(
                                 }
                             }
                         }
-                        OutlinedButton(
-                            onClick = { coroutineScope.launch { repo.clearLocalTelemetry() } },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("Clear Local Logs", color = RoyalTextPrimary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { coroutineScope.launch { repo.clearLocalTelemetry() } },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Clear Local Logs", color = RoyalTextPrimary, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        repo.clearResponseCache()
+                                        Toast.makeText(context, "AI FAQ cache cleared", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_ai_clear_cache_btn")
+                            ) {
+                                Text("Clear AI Cache", color = RoyalSoftGold, fontSize = 12.sp)
+                            }
                         }
                     }
                 }

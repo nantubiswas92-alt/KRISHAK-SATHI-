@@ -6,14 +6,17 @@ import com.example.R
 import com.example.data.local.session.UserSessionManager
 import com.example.data.model.AppUserRole
 import com.example.data.model.DashboardMode
+import com.example.data.model.DeliveryPartnerStatus
 import com.example.data.model.PartnerRegistration
 import com.example.data.model.PartnerRegistrationStatus
+import com.example.data.model.PublicPartnerProfile
 import com.example.data.model.UserRoleMembership
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -61,6 +64,9 @@ class PartnerRoleRepository(private val context: Context) {
     private val _membershipsFlow = MutableStateFlow<Map<String, UserRoleMembership>>(emptyMap())
     val allMembershipsFlow: Flow<Map<String, UserRoleMembership>> = _membershipsFlow.asStateFlow()
 
+    private val _publicPartnersFlow = MutableStateFlow<List<PublicPartnerProfile>>(emptyList())
+    val allPublicPartnersFlow: Flow<List<PublicPartnerProfile>> = _publicPartnersFlow.asStateFlow()
+
     init {
         loadFromLocalDisk()
     }
@@ -88,6 +94,16 @@ class PartnerRoleRepository(private val context: Context) {
                 }
                 _membershipsFlow.value = map
             }
+            val rawPublic = prefs.getString("cached_public_partners", null)
+            if (!rawPublic.isNullOrBlank()) {
+                val arr = JSONArray(rawPublic)
+                val list = mutableListOf<PublicPartnerProfile>()
+                for (i in 0 until arr.length()) {
+                    val item = jsonToPublicPartner(arr.getJSONObject(i))
+                    if (item.userId.isNotBlank()) list.add(item)
+                }
+                _publicPartnersFlow.value = list
+            }
         } catch (e: Exception) {
             Log.e(PARTNER_ROLE_TAG, "Failed loading partner role cache: ${e.message}")
         }
@@ -112,6 +128,17 @@ class PartnerRoleRepository(private val context: Context) {
             prefs.edit().putString("cached_user_role_memberships", arr.toString()).apply()
         } catch (e: Exception) {
             Log.e(PARTNER_ROLE_TAG, "Failed saving user role memberships: ${e.message}")
+        }
+    }
+
+    private fun savePublicPartnersToDisk(list: List<PublicPartnerProfile>) {
+        _publicPartnersFlow.value = list
+        try {
+            val arr = JSONArray()
+            list.forEach { arr.put(publicPartnerToJson(it)) }
+            prefs.edit().putString("cached_public_partners", arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(PARTNER_ROLE_TAG, "Failed saving public partners cache: ${e.message}")
         }
     }
 
@@ -208,32 +235,28 @@ class PartnerRoleRepository(private val context: Context) {
         val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
         return if (firestore != null && currentUser != null) {
             val isAdmin = currentUser.email.equals(UserSessionManager.ADMIN_EMAIL, ignoreCase = true)
+            // Privacy invariant: non-admin accounts only query their own partner_registrations document(s).
+            // Public discovery uses sanitized public_partners/{userId} instead.
             val query = if (isAdmin) {
                 firestore.collection("partner_registrations")
             } else {
                 firestore.collection("partner_registrations")
-                    .whereEqualTo("status", PartnerRegistrationStatus.APPROVED.code)
+                    .whereEqualTo("userId", currentUser.uid)
             }
             query.snapshots()
                 .map { snap ->
                     val remoteList = snap.documents.mapNotNull { doc ->
                         doc.toObject(PartnerRegistration::class.java)?.copy(id = doc.id)
                     }
-                    if (remoteList.isNotEmpty()) {
-                        if (isAdmin) {
-                            saveRegistrationsToDisk(remoteList)
-                            remoteList
-                        } else {
-                            (_registrationsFlow.value + remoteList)
-                                .associateBy { it.id.ifBlank { it.userId } }
-                                .values
-                                .filter {
-                                    it.isVerifiedPartner() || it.userId == currentUser.uid
-                                }
-                                .toList()
-                        }
+                    if (isAdmin) {
+                        saveRegistrationsToDisk(remoteList)
+                        remoteList
                     } else {
-                        _registrationsFlow.value
+                        val ownRegs = remoteList.filter { it.userId == currentUser.uid }
+                        val merged = (_registrationsFlow.value.filterNot { it.userId == currentUser.uid } + ownRegs)
+                            .sortedByDescending { it.submittedAtMillis }
+                        saveRegistrationsToDisk(merged)
+                        ownRegs
                     }
                 }
                 .catch { e ->
@@ -242,10 +265,65 @@ class PartnerRoleRepository(private val context: Context) {
                         .firstOrNull()
                     if (fsErr == null && e is CancellationException) throw e
                     Log.w(PARTNER_ROLE_TAG, "Firestore observeAllRegistrations deferred: ${fsErr?.code ?: e.message}")
-                    emit(_registrationsFlow.value)
+                    val cached = _registrationsFlow.value
+                    emit(if (isAdmin) cached else cached.filter { it.userId == currentUser.uid })
                 }
         } else {
             _registrationsFlow
+        }
+    }
+
+    /**
+     * Observes sanitized public partner profiles for the Connect Directory & Agri Expert Finder.
+     * Sorts Siliguri & North Bengal verified partners first, then highest genuine rating & name.
+     */
+    fun observePublicPartners(roleFilter: AppUserRole? = null): Flow<List<PublicPartnerProfile>> {
+        val firestore = db
+        val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        val baseFlow: Flow<List<PublicPartnerProfile>> = if (firestore != null && currentUser != null) {
+            firestore.collection("public_partners")
+                .whereEqualTo("active", true)
+                .whereEqualTo("suspended", false)
+                .snapshots()
+                .map { snap ->
+                    val remoteList = snap.documents.mapNotNull { doc ->
+                        doc.toObject(PublicPartnerProfile::class.java)?.copy(
+                            id = doc.id,
+                            userId = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+                        )
+                    }.filter { it.isPubliclyAvailable() }
+                    savePublicPartnersToDisk(remoteList)
+                    remoteList
+                }
+                .catch { e ->
+                    val fsErr = generateSequence(e) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && e is CancellationException) throw e
+                    Log.w(PARTNER_ROLE_TAG, "Firestore observePublicPartners deferred: ${fsErr?.code ?: e.message}")
+                    emit(_publicPartnersFlow.value.filter { it.isPubliclyAvailable() })
+                }
+        } else {
+            _publicPartnersFlow.map { list -> list.filter { it.isPubliclyAvailable() } }
+        }
+
+        return baseFlow.map { list ->
+            list.filter { partner ->
+                roleFilter == null || roleFilter in partner.resolvedPartnerRoles()
+            }.sortedWith(
+                compareByDescending<PublicPartnerProfile> { it.isNorthBengalPriority() }
+                    .thenByDescending { it.ratingAverage }
+                    .thenByDescending { it.ratingCount }
+                    .thenBy { it.businessName.lowercase() }
+            )
+        }
+    }
+
+    fun observePublicPartner(partnerUserId: String): Flow<PublicPartnerProfile?> {
+        val cleanUid = partnerUserId.trim()
+        return observePublicPartners(null).map { list ->
+            list.firstOrNull { it.userId == cleanUid || it.id == cleanUid }
+                ?: _publicPartnersFlow.value.firstOrNull { it.userId == cleanUid || it.id == cleanUid }
         }
     }
 
@@ -312,10 +390,14 @@ class PartnerRoleRepository(private val context: Context) {
                 businessLocation = reg.businessLocation.trim(),
                 district = reg.district.trim(),
                 state = reg.state.trim().ifBlank { "West Bengal" },
+                cityOrTown = reg.cityOrTown.trim(),
                 pinCode = reg.pinCode.trim(),
                 serviceCategories = sanitizedCategories,
                 serviceArea = reg.serviceArea.trim(),
                 serviceRadiusKm = reg.serviceRadiusKm.coerceIn(1, 500),
+                expertiseSummary = reg.expertiseSummary.trim(),
+                qualifications = reg.qualifications.trim(),
+                languagesCsv = reg.languagesCsv.trim().ifBlank { "bn,en" },
                 documentType = reg.documentType.trim().ifBlank { "Trade License" },
                 licenseNumber = reg.licenseNumber.trim(),
                 gstNumber = reg.gstNumber.trim(),
@@ -467,6 +549,34 @@ class PartnerRoleRepository(private val context: Context) {
         nextMemberships[target.userId] = membership
         saveMembershipsToDisk(nextMemberships)
 
+        val previousPublicPartners = _publicPartnersFlow.value
+        val existingPublic = previousPublicPartners.firstOrNull { it.userId == target.userId || it.id == target.userId }
+        val publicProfile = PublicPartnerProfile(
+            id = target.userId,
+            userId = target.userId,
+            businessName = target.businessName,
+            roles = roleCodes,
+            district = target.district,
+            state = target.state,
+            cityOrTown = target.cityOrTown.ifBlank { target.businessLocation.substringBefore(",").trim() },
+            pinCode = target.pinCode,
+            serviceArea = target.serviceArea,
+            serviceRadiusKm = target.serviceRadiusKm,
+            businessPhone = target.contactPhone,
+            whatsappPhone = target.whatsappPhone.ifBlank { target.contactPhone },
+            expertiseSummary = target.expertiseSummary,
+            qualifications = target.qualifications,
+            languagesCsv = target.languagesCsv.ifBlank { "bn,en" },
+            platformVerified = true,
+            active = true,
+            suspended = false,
+            ratingAverage = existingPublic?.ratingAverage ?: 0.0,
+            ratingCount = existingPublic?.ratingCount ?: 0,
+            updatedAtMillis = now
+        )
+        val nextPublicPartners = (previousPublicPartners.filterNot { it.userId == target.userId } + publicProfile)
+        savePublicPartnersToDisk(nextPublicPartners)
+
         val firestore = db
         val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
         if (firestore != null && currentUser != null) {
@@ -500,12 +610,40 @@ class PartnerRoleRepository(private val context: Context) {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                val publicRef = firestore.collection("public_partners").document(target.userId)
+                batch.set(
+                    publicRef,
+                    publicPartnerPayloadMap(publicProfile, isNew = existingPublic == null),
+                    SetOptions.merge()
+                )
+                if (AppUserRole.DELIVERY_PARTNER.code in roleCodes) {
+                    val deliveryRef = firestore.collection("delivery_partners").document(target.userId)
+                    batch.set(
+                        deliveryRef,
+                        hashMapOf(
+                            "userId" to target.userId,
+                            "fullName" to target.applicantName.ifBlank { target.businessName },
+                            "phone" to target.contactPhone,
+                            "district" to target.district,
+                            "serviceArea" to target.serviceArea,
+                            "status" to DeliveryPartnerStatus.APPROVED.code,
+                            "isApproved" to true,
+                            "adminNotes" to updated.adminNotes,
+                            "rejectionReason" to "",
+                            "reviewedByAdminEmail" to updated.reviewedByAdminEmail,
+                            "updatedAtMillis" to now,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    )
+                }
                 batch.commit().await()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 saveRegistrationsToDisk(previousRegs)
                 saveMembershipsToDisk(previousMemberships)
+                savePublicPartnersToDisk(previousPublicPartners)
                 return Result.failure(e)
             }
         }
@@ -530,6 +668,7 @@ class PartnerRoleRepository(private val context: Context) {
 
         val previousRegs = _registrationsFlow.value
         val previousMemberships = _membershipsFlow.value
+        val previousPublicPartners = _publicPartnersFlow.value
         val list = previousRegs.toMutableList()
         val index = list.indexOfFirst { it.id == regId }
         if (index < 0) return Result.failure(NoSuchElementException("Partner registration not found."))
@@ -559,6 +698,7 @@ class PartnerRoleRepository(private val context: Context) {
         val nextMemberships = previousMemberships.toMutableMap()
         nextMemberships[target.userId] = revokedMembership
         saveMembershipsToDisk(nextMemberships)
+        savePublicPartnersToDisk(previousPublicPartners.filterNot { it.userId == target.userId })
 
         val firestore = db
         val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
@@ -592,18 +732,191 @@ class PartnerRoleRepository(private val context: Context) {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                val publicRef = firestore.collection("public_partners").document(target.userId)
+                batch.set(
+                    publicRef,
+                    hashMapOf(
+                        "userId" to target.userId,
+                        "businessName" to target.businessName,
+                        "roles" to emptyList<String>(),
+                        "platformVerified" to false,
+                        "active" to false,
+                        "suspended" to false,
+                        "updatedAtMillis" to now,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
                 batch.commit().await()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 saveRegistrationsToDisk(previousRegs)
                 saveMembershipsToDisk(previousMemberships)
+                savePublicPartnersToDisk(previousPublicPartners)
                 return Result.failure(e)
             }
         }
 
         syncSessionIfMatchingUser(target.userId, revokedMembership)
         return Result.success(updated)
+    }
+
+    suspend fun adminSuspendPartner(
+        regId: String,
+        reason: String,
+        adminEmail: String,
+        callerIsAdmin: Boolean = UserSessionManager.isAdmin(context)
+    ): Result<PartnerRegistration> {
+        if (!callerIsAdmin || !adminEmail.trim().equals(UserSessionManager.ADMIN_EMAIL, ignoreCase = true)) {
+            return Result.failure(SecurityException("Administrator authorization required."))
+        }
+        val cleanReason = reason.trim()
+        if (cleanReason.isBlank()) {
+            return Result.failure(IllegalArgumentException("Suspension reason is required."))
+        }
+
+        val previousRegs = _registrationsFlow.value
+        val previousMemberships = _membershipsFlow.value
+        val previousPublicPartners = _publicPartnersFlow.value
+        val list = previousRegs.toMutableList()
+        val index = list.indexOfFirst { it.id == regId }
+        if (index < 0) return Result.failure(NoSuchElementException("Partner registration not found."))
+
+        val target = list[index]
+        val now = System.currentTimeMillis()
+        // Preserve approvedRoles snapshot on registration doc so admin can audit/unsuspend,
+        // while removing partner roles from active user_roles & setting platformVerified = false.
+        val updated = target.copy(
+            status = PartnerRegistrationStatus.SUSPENDED.code,
+            platformVerified = false,
+            rejectionReason = cleanReason,
+            adminNotes = cleanReason,
+            reviewedByAdminEmail = adminEmail.trim(),
+            reviewedAtMillis = now
+        )
+        list[index] = updated
+        saveRegistrationsToDisk(list)
+
+        val suspendedMembership = UserRoleMembership(
+            id = target.userId,
+            userId = target.userId,
+            approvedRoles = listOf(AppUserRole.FARMER_CUSTOMER.code),
+            platformVerified = false,
+            verifiedBusinessName = "",
+            activeDashboardMode = DashboardMode.FARMER_DASHBOARD.code,
+            updatedByAdminEmail = adminEmail.trim()
+        )
+        val nextMemberships = previousMemberships.toMutableMap()
+        nextMemberships[target.userId] = suspendedMembership
+        saveMembershipsToDisk(nextMemberships)
+
+        val nextPublicPartners = previousPublicPartners.map { p ->
+            if (p.userId == target.userId) p.copy(platformVerified = false, active = false, suspended = true, updatedAtMillis = now)
+            else p
+        }
+        savePublicPartnersToDisk(nextPublicPartners)
+
+        val firestore = db
+        val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        if (firestore != null && currentUser != null) {
+            try {
+                val batch = firestore.batch()
+                val regRef = firestore.collection("partner_registrations").document(regId)
+                batch.update(
+                    regRef,
+                    mapOf(
+                        "status" to PartnerRegistrationStatus.SUSPENDED.code,
+                        "platformVerified" to false,
+                        "rejectionReason" to cleanReason,
+                        "adminNotes" to cleanReason,
+                        "reviewedByAdminEmail" to adminEmail.trim(),
+                        "reviewedAtMillis" to now,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                val roleRef = firestore.collection("user_roles").document(target.userId)
+                batch.set(
+                    roleRef,
+                    hashMapOf(
+                        "userId" to target.userId,
+                        "approvedRoles" to listOf(AppUserRole.FARMER_CUSTOMER.code),
+                        "platformVerified" to false,
+                        "verifiedBusinessName" to "",
+                        "activeDashboardMode" to DashboardMode.FARMER_DASHBOARD.code,
+                        "updatedByAdminEmail" to adminEmail.trim(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                val publicRef = firestore.collection("public_partners").document(target.userId)
+                batch.set(
+                    publicRef,
+                    hashMapOf(
+                        "userId" to target.userId,
+                        "platformVerified" to false,
+                        "active" to false,
+                        "suspended" to true,
+                        "updatedAtMillis" to now,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                if (AppUserRole.DELIVERY_PARTNER.code in target.approvedRoles || AppUserRole.DELIVERY_PARTNER.code in target.serviceCategories) {
+                    val deliveryRef = firestore.collection("delivery_partners").document(target.userId)
+                    batch.set(
+                        deliveryRef,
+                        hashMapOf(
+                            "userId" to target.userId,
+                            "status" to "SUSPENDED",
+                            "isApproved" to false,
+                            "isAvailable" to false,
+                            "rejectionReason" to cleanReason,
+                            "reviewedByAdminEmail" to adminEmail.trim(),
+                            "updatedAtMillis" to now,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+                batch.commit().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                saveRegistrationsToDisk(previousRegs)
+                saveMembershipsToDisk(previousMemberships)
+                savePublicPartnersToDisk(previousPublicPartners)
+                return Result.failure(e)
+            }
+        }
+
+        syncSessionIfMatchingUser(target.userId, suspendedMembership)
+        return Result.success(updated)
+    }
+
+    suspend fun adminUnsuspendPartner(
+        regId: String,
+        adminNote: String = "Account reinstated after review",
+        adminEmail: String,
+        callerIsAdmin: Boolean = UserSessionManager.isAdmin(context)
+    ): Result<PartnerRegistration> {
+        val target = _registrationsFlow.value.firstOrNull { it.id == regId }
+            ?: return Result.failure(NoSuchElementException("Partner registration not found."))
+        val rolesToRestore = target.approvedRoles
+            .ifEmpty { target.serviceCategories }
+            .map { AppUserRole.fromCode(it) }
+            .filter { it.isSelectableInPartnerRegistration && it != AppUserRole.ADMINISTRATOR }
+            .map { it.code }
+        if (rolesToRestore.isEmpty()) {
+            return Result.failure(IllegalStateException("No partner roles available to restore."))
+        }
+        return adminApproveRegistration(
+            regId = regId,
+            grantedRoleCodes = rolesToRestore,
+            adminNote = adminNote.trim().ifBlank { "Account reinstated after review" },
+            adminEmail = adminEmail,
+            callerIsAdmin = callerIsAdmin
+        )
     }
 
     private fun syncMembershipCacheFromApprovedReg(reg: PartnerRegistration) {
@@ -659,6 +972,36 @@ class PartnerRoleRepository(private val context: Context) {
         return trimmed.replace("/", "_").replace("\\", "_").take(80)
     }
 
+    private fun publicPartnerPayloadMap(p: PublicPartnerProfile, isNew: Boolean): HashMap<String, Any> {
+        val map = hashMapOf<String, Any>(
+            "userId" to p.userId,
+            "businessName" to p.businessName,
+            "roles" to p.roles,
+            "district" to p.district,
+            "state" to p.state,
+            "cityOrTown" to p.cityOrTown,
+            "pinCode" to p.pinCode,
+            "serviceArea" to p.serviceArea,
+            "serviceRadiusKm" to p.serviceRadiusKm,
+            "businessPhone" to p.businessPhone,
+            "whatsappPhone" to p.whatsappPhone,
+            "expertiseSummary" to p.expertiseSummary,
+            "qualifications" to p.qualifications,
+            "languagesCsv" to p.languagesCsv,
+            "platformVerified" to p.platformVerified,
+            "active" to p.active,
+            "suspended" to p.suspended,
+            "ratingAverage" to p.ratingAverage,
+            "ratingCount" to p.ratingCount,
+            "updatedAtMillis" to p.updatedAtMillis,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (isNew) {
+            map["createdAt"] = FieldValue.serverTimestamp()
+        }
+        return map
+    }
+
     private fun registrationPayloadMap(reg: PartnerRegistration, isNew: Boolean): HashMap<String, Any> {
         val map = hashMapOf<String, Any>(
             "userId" to reg.userId,
@@ -670,10 +1013,14 @@ class PartnerRoleRepository(private val context: Context) {
             "businessLocation" to reg.businessLocation,
             "district" to reg.district,
             "state" to reg.state,
+            "cityOrTown" to reg.cityOrTown,
             "pinCode" to reg.pinCode,
             "serviceCategories" to reg.serviceCategories,
             "serviceArea" to reg.serviceArea,
             "serviceRadiusKm" to reg.serviceRadiusKm,
+            "expertiseSummary" to reg.expertiseSummary,
+            "qualifications" to reg.qualifications,
+            "languagesCsv" to reg.languagesCsv,
             "documentType" to reg.documentType,
             "licenseNumber" to reg.licenseNumber,
             "gstNumber" to reg.gstNumber,
@@ -707,10 +1054,14 @@ class PartnerRoleRepository(private val context: Context) {
             put("businessLocation", reg.businessLocation)
             put("district", reg.district)
             put("state", reg.state)
+            put("cityOrTown", reg.cityOrTown)
             put("pinCode", reg.pinCode)
             put("serviceCategories", JSONArray(reg.serviceCategories))
             put("serviceArea", reg.serviceArea)
             put("serviceRadiusKm", reg.serviceRadiusKm)
+            put("expertiseSummary", reg.expertiseSummary)
+            put("qualifications", reg.qualifications)
+            put("languagesCsv", reg.languagesCsv)
             put("documentType", reg.documentType)
             put("licenseNumber", reg.licenseNumber)
             put("gstNumber", reg.gstNumber)
@@ -748,10 +1099,14 @@ class PartnerRoleRepository(private val context: Context) {
             businessLocation = o.optString("businessLocation", ""),
             district = o.optString("district", ""),
             state = o.optString("state", "West Bengal"),
+            cityOrTown = o.optString("cityOrTown", ""),
             pinCode = o.optString("pinCode", ""),
             serviceCategories = readStrList("serviceCategories"),
             serviceArea = o.optString("serviceArea", ""),
             serviceRadiusKm = o.optInt("serviceRadiusKm", 30),
+            expertiseSummary = o.optString("expertiseSummary", ""),
+            qualifications = o.optString("qualifications", ""),
+            languagesCsv = o.optString("languagesCsv", "bn,en"),
             documentType = o.optString("documentType", "Trade License"),
             licenseNumber = o.optString("licenseNumber", ""),
             gstNumber = o.optString("gstNumber", ""),
@@ -800,6 +1155,68 @@ class PartnerRoleRepository(private val context: Context) {
             verifiedBusinessName = o.optString("verifiedBusinessName", ""),
             activeDashboardMode = o.optString("activeDashboardMode", DashboardMode.FARMER_DASHBOARD.code),
             updatedByAdminEmail = o.optString("updatedByAdminEmail", "")
+        )
+    }
+
+    private fun publicPartnerToJson(p: PublicPartnerProfile): JSONObject {
+        return JSONObject().apply {
+            put("id", p.id)
+            put("userId", p.userId)
+            put("businessName", p.businessName)
+            put("roles", JSONArray(p.roles))
+            put("district", p.district)
+            put("state", p.state)
+            put("cityOrTown", p.cityOrTown)
+            put("pinCode", p.pinCode)
+            put("serviceArea", p.serviceArea)
+            put("serviceRadiusKm", p.serviceRadiusKm)
+            put("businessPhone", p.businessPhone)
+            put("whatsappPhone", p.whatsappPhone)
+            put("expertiseSummary", p.expertiseSummary)
+            put("qualifications", p.qualifications)
+            put("languagesCsv", p.languagesCsv)
+            put("platformVerified", p.platformVerified)
+            put("active", p.active)
+            put("suspended", p.suspended)
+            put("ratingAverage", p.ratingAverage)
+            put("ratingCount", p.ratingCount)
+            put("updatedAtMillis", p.updatedAtMillis)
+        }
+    }
+
+    private fun jsonToPublicPartner(o: JSONObject): PublicPartnerProfile {
+        val arr = o.optJSONArray("roles")
+        val roleList = if (arr != null) {
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "")
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        } else emptyList()
+        val uid = o.optString("userId", "")
+        return PublicPartnerProfile(
+            id = o.optString("id", uid),
+            userId = uid,
+            businessName = o.optString("businessName", ""),
+            roles = roleList,
+            district = o.optString("district", ""),
+            state = o.optString("state", "West Bengal"),
+            cityOrTown = o.optString("cityOrTown", ""),
+            pinCode = o.optString("pinCode", ""),
+            serviceArea = o.optString("serviceArea", ""),
+            serviceRadiusKm = o.optInt("serviceRadiusKm", 30),
+            businessPhone = o.optString("businessPhone", ""),
+            whatsappPhone = o.optString("whatsappPhone", ""),
+            expertiseSummary = o.optString("expertiseSummary", ""),
+            qualifications = o.optString("qualifications", ""),
+            languagesCsv = o.optString("languagesCsv", "bn,en"),
+            platformVerified = o.optBoolean("platformVerified", false),
+            active = o.optBoolean("active", true),
+            suspended = o.optBoolean("suspended", false),
+            ratingAverage = o.optDouble("ratingAverage", 0.0),
+            ratingCount = o.optInt("ratingCount", 0),
+            updatedAtMillis = o.optLong("updatedAtMillis", 0L)
         )
     }
 }

@@ -38,25 +38,34 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -96,14 +105,22 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.example.data.ai.CropContextResolver
+import com.example.data.ai.SoilHealthInput
+import com.example.data.ai.SoilHealthInterpretation
+import com.example.data.ai.SoilHealthInterpreter
 import com.example.data.datasource.CropMasterDatabase
 import com.example.data.local.AppDatabase
+import com.example.data.local.entity.ExpertCategories
 import com.example.data.local.entity.ExpertEntity
 import com.example.data.local.entity.GeneralAiMessageEntity
 import com.example.data.local.entity.GeneralAiSessionEntity
+import com.example.data.local.entity.SoilHealthReportEntity
 import com.example.data.local.session.UserSessionManager
+import com.example.data.model.AiExpertReferralDraft
 import com.example.data.model.AppLanguage
 import com.example.data.model.CropMismatchSuggestion
 import com.example.data.model.MasterCrop
@@ -143,9 +160,11 @@ fun KrishakAiScreen(
     userId: String = LocalContext.current.let { UserSessionManager.getSession(it)?.userId ?: "guest" },
     aiService: KrishakAiService? = null,
     onOpenExperts: () -> Unit = {},
+    onReferToExperts: ((AiExpertReferralDraft) -> Unit)? = null,
     initialExtraContext: String? = null,
     initialPromptSeed: String? = null
 ) {
+    var showExpertConsentDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val resolvedService = remember(context, aiService) { aiService ?: KrishakAiService(context) }
     val adminRepo = remember(context) { AiAdminRepository(context) }
@@ -197,6 +216,20 @@ fun KrishakAiScreen(
     var showCropPickerSheet by remember { mutableStateOf(false) }
     var cropSearchQuery by remember { mutableStateOf("") }
 
+    var farmerMemoryEnabled by remember(effectiveUserId) {
+        mutableStateOf(adminRepo.isFarmerMemoryEnabled(effectiveUserId))
+    }
+    val bookmarkedMessages by dao.getBookmarkedMessages(effectiveUserId)
+        .collectAsState(initial = emptyList())
+    val savedSoilReports by adminRepo.observeSoilReports(effectiveUserId)
+        .collectAsState(initial = emptyList())
+    var showSoilDialog by remember { mutableStateOf(false) }
+    var showSavedSheet by remember { mutableStateOf(false) }
+    var showClearChatDialog by remember { mutableStateOf(false) }
+    var slowTtsEnabled by remember { mutableStateOf(false) }
+    var lastQuotaExhaustedMsg by remember { mutableStateOf<String?>(null) }
+    var lastMessageFromCacheId by remember { mutableStateOf<String?>(null) }
+
     // TTS Setup & Lifecycle cleanup
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
@@ -231,9 +264,10 @@ fun KrishakAiScreen(
         }
     }
 
-    LaunchedEffect(currentLanguage, ttsReady, tts) {
+    LaunchedEffect(currentLanguage, slowTtsEnabled, ttsReady, tts) {
         if (ttsReady) {
             tts?.language = localeFor(currentLanguage)
+            tts?.setSpeechRate(if (slowTtsEnabled) 0.8f else 1.0f)
         }
     }
 
@@ -250,7 +284,7 @@ fun KrishakAiScreen(
         }
     }
 
-    fun launchVoiceInput() {
+    fun startSpeechRecognizerIntent() {
         val langTag = when (currentLanguage) {
             AppLanguage.BENGALI -> "bn-IN"
             AppLanguage.HINDI -> "hi-IN"
@@ -266,15 +300,46 @@ fun KrishakAiScreen(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
             putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
         }
+        val unavailableMsg = when (currentLanguage) {
+            AppLanguage.BENGALI -> "এই ডিভাইসে ভয়েস ইনপুট সমর্থিত নয়। দয়া করে টাইপ করুন।"
+            AppLanguage.HINDI -> "इस डिवाइस पर वॉइस इनपुट उपलब्ध नहीं है। कृपया टाइप करें।"
+            AppLanguage.ENGLISH -> "Voice dictation is unavailable on this device. Please type your query."
+        }
         try {
-            voiceLauncher.launch(intent)
+            if (intent.resolveActivity(context.packageManager) != null) {
+                voiceLauncher.launch(intent)
+            } else {
+                Toast.makeText(context, unavailableMsg, Toast.LENGTH_SHORT).show()
+            }
         } catch (_: Exception) {
+            Toast.makeText(context, unavailableMsg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startSpeechRecognizerIntent()
+        } else {
             val msg = when (currentLanguage) {
-                AppLanguage.BENGALI -> "এই ডিভাইসে ভয়েস ইনপুট সমর্থিত নয়। দয়া করে টাইপ করুন।"
-                AppLanguage.HINDI -> "इस डिवाइस पर वॉइस इनपुट उपलब्ध नहीं है। कृपया टाइप करें।"
-                AppLanguage.ENGLISH -> "Voice dictation is unavailable on this device. Please type your query."
+                AppLanguage.BENGALI -> "মাইক্রোফোন অনুমতি না দিলে টাইপ করেও প্রশ্ন করতে পারবেন।"
+                AppLanguage.HINDI -> "माइक्रोफ़ोन अनुमति न मिलने पर आप टाइप करके भी पूछ सकते हैं।"
+                AppLanguage.ENGLISH -> "Microphone permission declined. You can still type your farming question."
             }
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchVoiceInput() {
+        val hasAudioPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasAudioPerm) {
+            startSpeechRecognizerIntent()
+        } else {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -349,6 +414,7 @@ fun KrishakAiScreen(
             speakingMessageId = null
         } else {
             tts?.stop()
+            tts?.setSpeechRate(if (slowTtsEnabled) 0.8f else 1.0f)
             speakingMessageId = id
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
         }
@@ -416,7 +482,8 @@ fun KrishakAiScreen(
         bitmapToSend: Bitmap?,
         isRetryWithoutDuplicateUserMessage: Boolean = false,
         allowMismatchCheck: Boolean = true,
-        targetCrop: MasterCrop? = activeCrop
+        targetCrop: MasterCrop? = activeCrop,
+        extraGroundOverride: String? = null
     ) {
         val trimmed = queryText.trim()
         if ((trimmed.isBlank() && bitmapToSend == null) || isGenerating) return
@@ -434,6 +501,7 @@ fun KrishakAiScreen(
             attachedBitmap = null
         }
         pendingCropMismatch = null
+        lastQuotaExhaustedMsg = null
         isGenerating = true
         streamingText = ""
 
@@ -484,6 +552,11 @@ fun KrishakAiScreen(
                         .map { it.sender to it.text }
                 }
 
+                val combinedExtraContext = listOfNotNull(
+                    initialExtraContext?.takeIf { it.isNotBlank() },
+                    extraGroundOverride?.takeIf { it.isNotBlank() }
+                ).joinToString("\n").takeIf { it.isNotBlank() }
+
                 val bundle = resolvedService.askFarmingQuestionDetailed(
                     userId = effectiveUserId,
                     query = effectiveQuery,
@@ -492,7 +565,8 @@ fun KrishakAiScreen(
                     attachedBitmap = bitmapToSend,
                     language = currentLanguage,
                     allowCropMismatchPrompt = false,
-                    extraGroundingContext = initialExtraContext,
+                    extraGroundingContext = combinedExtraContext,
+                    useFarmerMemory = farmerMemoryEnabled,
                     onStreamChunk = { partial -> streamingText = partial }
                 )
 
@@ -502,9 +576,14 @@ fun KrishakAiScreen(
                 if (res.success && res.text.isNotBlank()) {
                     lastFailedRetryQuery = null
                     lastFailedBitmap = null
+                    lastQuotaExhaustedMsg = null
+                    val msgId = UUID.randomUUID().toString()
+                    if (res.fromCache) {
+                        lastMessageFromCacheId = msgId
+                    }
                     dao.insertMessage(
                         GeneralAiMessageEntity(
-                            id = UUID.randomUUID().toString(),
+                            id = msgId,
                             sessionId = sessionId,
                             userId = effectiveUserId,
                             sender = "ai",
@@ -518,6 +597,12 @@ fun KrishakAiScreen(
                             cropId = sessionCropId
                         )
                     )
+                } else if (res.quotaExhaustedOfflineFallback) {
+                    lastQuotaExhaustedMsg = res.failure?.userMessage ?: when (currentLanguage) {
+                        AppLanguage.BENGALI -> "দৈনিক বিনামূল্যের AI সীমা পূর্ণ হয়েছে। আপনি এখনো অফলাইনে মাটি পরীক্ষা বিশ্লেষণ ও বিশেষজ্ঞ ডিরেক্টরি ব্যবহার করতে পারেন।"
+                        AppLanguage.HINDI -> "दैनिक मुफ़्त AI सीमा पूरी हो गई है। आप अभी भी ऑफ़लाइन मृदा जांच और विशेषज्ञ सहायता उपयोग कर सकते हैं।"
+                        AppLanguage.ENGLISH -> "Daily free AI quota reached. You can still use the Soil Health Interpreter and verified Expert Directory offline."
+                    }
                 } else {
                     lastFailedRetryQuery = effectiveQuery
                     lastFailedBitmap = bitmapToSend
@@ -585,9 +670,9 @@ fun KrishakAiScreen(
     }
 
     val initialGreeting = when (currentLanguage) {
-        AppLanguage.BENGALI -> "নমস্কার! আমি আপনার 'কৃষক AI' সহকারী। ফসল নির্বাচন করুন বা সরাসরি প্রশ্ন করুন ও পাতার ছবি দিন।"
-        AppLanguage.HINDI -> "नमस्ते! मैं आपका कृषक AI सहायक हूँ। अपनी फसल चुनें या सीधे प्रश्न व पत्ती की फोटो भेजें।"
-        AppLanguage.ENGLISH -> "Hello! I am your Krishak AI assistant. Select a crop or ask any farming question with text, voice, or leaf photo."
+        AppLanguage.BENGALI -> "নমস্কার! আমি 'সাথী AI' (SATHI AI), আপনার কৃষক সাথী কৃষি বুদ্ধিমত্তা সহকারী। ফসল বেছে নিন বা প্রশ্ন, ভয়েস, পাতার ছবি ও মাটির রিপোর্ট দিয়ে পরামর্শ পান।"
+        AppLanguage.HINDI -> "नमस्ते! मैं 'साथी AI' (SATHI AI) हूँ, आपका कृषक साथी कृषि सहायक। फसल चुनें या प्रश्न, वॉइस, पत्ती की फोटो और मृदा रिपोर्ट से सलाह पाएं।"
+        AppLanguage.ENGLISH -> "Hello! I am SATHI AI, your KRISHAK SATHI farming assistant. Select a crop or ask with text, voice, leaf photos, or a Soil Health Card."
     }
 
     val quickQuestions = when (currentLanguage) {
@@ -648,9 +733,9 @@ fun KrishakAiScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "🤖 KRISHAK AI (কৃষক AI)"
-                                AppLanguage.HINDI -> "🤖 कृषक एआई (Krishak AI)"
-                                AppLanguage.ENGLISH -> "🤖 KRISHAK AI"
+                                AppLanguage.BENGALI -> "🤖 SATHI AI (সাথী AI)"
+                                AppLanguage.HINDI -> "🤖 साथी AI (SATHI AI)"
+                                AppLanguage.ENGLISH -> "🤖 SATHI AI"
                             },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
@@ -660,9 +745,9 @@ fun KrishakAiScreen(
                             lineHeight = 26.sp
                         )
                         val cropLabel = activeCrop?.let { "${it.iconEmoji} ${it.getName(currentLanguage)}" } ?: when (currentLanguage) {
-                            AppLanguage.BENGALI -> "সব ফসল (স্বয়ংক্রিয় শনাক্তকরণ)"
-                            AppLanguage.HINDI -> "सभी फसलें (स्वतः पहचान)"
-                            AppLanguage.ENGLISH -> "All Crops (Auto-detect)"
+                            AppLanguage.BENGALI -> "সব ফসল • Growing Together, Digitally"
+                            AppLanguage.HINDI -> "सभी फसलें • Growing Together, Digitally"
+                            AppLanguage.ENGLISH -> "All Crops • Growing Together, Digitally"
                         }
                         Text(
                             text = cropLabel,
@@ -800,6 +885,179 @@ fun KrishakAiScreen(
                 }
                 HorizontalDivider(color = RoyalBorder)
 
+                // SATHI AI Utility Strip: Soil Health Tool, Opt-in Memory, Saved Answers, Voice Speed, Clear Chat
+                Surface(
+                    color = RoyalGreenCardBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = farmerMemoryEnabled,
+                                onClick = {
+                                    val next = !farmerMemoryEnabled
+                                    farmerMemoryEnabled = next
+                                    adminRepo.setFarmerMemoryEnabled(effectiveUserId, next)
+                                    val msg = if (next) {
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "খামার স্মৃতি চালু: আপনার জমি ও মাটির রিপোর্ট পরামর্শে যুক্ত হবে।"
+                                            AppLanguage.HINDI -> "फार्म मेमोरी चालू: सलाह में आपके खेत व मिट्टी की रिपोर्ट शामिल होगी।"
+                                            AppLanguage.ENGLISH -> "Farm Memory ON: SATHI AI uses your saved farm & soil context."
+                                        }
+                                    } else {
+                                        when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "খামার স্মৃতি বন্ধ: ব্যক্তিগত খামার তথ্য পাঠানো হবে না।"
+                                            AppLanguage.HINDI -> "फार्म मेमोरी बंद: निजी खेत डेटा साझा नहीं किया जाएगा।"
+                                            AppLanguage.ENGLISH -> "Farm Memory OFF: Private farm records stay off prompt."
+                                        }
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> if (farmerMemoryEnabled) "স্মৃতি: চালু" else "স্মৃতি: বন্ধ"
+                                            AppLanguage.HINDI -> if (farmerMemoryEnabled) "मेमोरी: चालू" else "मेमोरी: बंद"
+                                            AppLanguage.ENGLISH -> if (farmerMemoryEnabled) "Memory: ON" else "Memory: OFF"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = RoyalGreenEmerald,
+                                    selectedLabelColor = RoyalSoftGold,
+                                    containerColor = RoyalGreenSecondaryBg,
+                                    labelColor = RoyalTextSecondary
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sathi_memory_toggle")
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = showSoilDialog || savedSoilReports.isNotEmpty(),
+                                onClick = { showSoilDialog = true },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "মাটি রিপোর্ট (${savedSoilReports.size})"
+                                            AppLanguage.HINDI -> "मृदा रिपोर्ट (${savedSoilReports.size})"
+                                            AppLanguage.ENGLISH -> "Soil Report (${savedSoilReports.size})"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = RoyalGreenEmerald,
+                                    selectedLabelColor = RoyalSoftGold,
+                                    containerColor = RoyalGreenSecondaryBg,
+                                    labelColor = RoyalTextSecondary
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sathi_soil_btn")
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = bookmarkedMessages.isNotEmpty(),
+                                onClick = { showSavedSheet = true },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = when (currentLanguage) {
+                                            AppLanguage.BENGALI -> "সংরক্ষিত (${bookmarkedMessages.size})"
+                                            AppLanguage.HINDI -> "सहेजे गए (${bookmarkedMessages.size})"
+                                            AppLanguage.ENGLISH -> "Saved (${bookmarkedMessages.size})"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = RoyalGreenEmerald,
+                                    selectedLabelColor = RoyalSoftGold,
+                                    containerColor = RoyalGreenSecondaryBg,
+                                    labelColor = RoyalTextSecondary
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sathi_saved_btn")
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = slowTtsEnabled,
+                                onClick = { slowTtsEnabled = !slowTtsEnabled },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = if (slowTtsEnabled) "0.8x" else "1.0x",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = RoyalGreenEmerald,
+                                    selectedLabelColor = RoyalSoftGold,
+                                    containerColor = RoyalGreenSecondaryBg,
+                                    labelColor = RoyalTextSecondary
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sathi_tts_slow_btn")
+                            )
+                        }
+                        if (persistedMessages.isNotEmpty()) {
+                            item {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { showClearChatDialog = true },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = {
+                                        Text(
+                                            text = when (currentLanguage) {
+                                                AppLanguage.BENGALI -> "মুছুন"
+                                                AppLanguage.HINDI -> "साफ़ करें"
+                                                AppLanguage.ENGLISH -> "Clear"
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = RoyalGreenSecondaryBg,
+                                        labelColor = RoyalTextSecondary
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("sathi_clear_chat_btn")
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = RoyalBorder)
+
                 // Crop Mismatch Confirmation Banner
                 AnimatedVisibility(visible = pendingCropMismatch != null) {
                     pendingCropMismatch?.let { mismatch ->
@@ -921,7 +1179,7 @@ fun KrishakAiScreen(
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Text(
-                                        text = "🤖 Krishak AI",
+                                        text = "🤖 SATHI AI",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
@@ -1063,7 +1321,7 @@ fun KrishakAiScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = if (isAi) "🤖 Krishak AI" else when (currentLanguage) {
+                                                text = if (isAi) "🤖 SATHI AI" else when (currentLanguage) {
                                                     AppLanguage.BENGALI -> "কৃষক (আপনি)"
                                                     AppLanguage.HINDI -> "किसान (आप)"
                                                     AppLanguage.ENGLISH -> "Farmer (You)"
@@ -1076,7 +1334,8 @@ fun KrishakAiScreen(
                                                 AiProviderBadge(
                                                     providerUsed = msg.providerUsed,
                                                     fallbackUsed = msg.fallbackUsed,
-                                                    modelUsed = msg.modelUsed
+                                                    modelUsed = msg.modelUsed,
+                                                    fromCache = msg.id == lastMessageFromCacheId
                                                 )
                                             }
                                         }
@@ -1178,12 +1437,47 @@ fun KrishakAiScreen(
                                                         }
                                                     }
                                                     Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                                                },
+                                                isSpeaking = speakingMessageId == msg.id,
+                                                onToggleSpeak = { toggleSpeak(msg.id, msg.text) },
+                                                isBookmarked = msg.isBookmarked,
+                                                onToggleBookmark = {
+                                                    val next = !msg.isBookmarked
+                                                    coroutineScope.launch {
+                                                        dao.setMessageBookmarked(msg.id, effectiveUserId, next)
+                                                    }
+                                                    val savedToast = if (next) {
+                                                        when (currentLanguage) {
+                                                            AppLanguage.BENGALI -> "উত্তরটি সংরক্ষিত হয়েছে"
+                                                            AppLanguage.HINDI -> "उत्तर सहेजा गया"
+                                                            AppLanguage.ENGLISH -> "Answer saved"
+                                                        }
+                                                    } else {
+                                                        when (currentLanguage) {
+                                                            AppLanguage.BENGALI -> "সংরক্ষিত তালিকা থেকে সরানো হয়েছে"
+                                                            AppLanguage.HINDI -> "सहेजी गई सूची से हटाया गया"
+                                                            AppLanguage.ENGLISH -> "Removed from Saved"
+                                                        }
+                                                    }
+                                                    Toast.makeText(context, savedToast, Toast.LENGTH_SHORT).show()
                                                 }
                                             )
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    lastQuotaExhaustedMsg?.let { quotaMsg ->
+                        item(key = "quota_offline_card") {
+                            QuotaExhaustedOfflineCard(
+                                userMessage = quotaMsg,
+                                currentLanguage = currentLanguage,
+                                onOpenSoilInterpreter = { showSoilDialog = true },
+                                onOpenExperts = onOpenExperts,
+                                onDismiss = { lastQuotaExhaustedMsg = null }
+                            )
                         }
                     }
 
@@ -1228,10 +1522,38 @@ fun KrishakAiScreen(
                             MatchedExpertsSuggestionCard(
                                 experts = matchedExperts,
                                 currentLanguage = currentLanguage,
-                                onOpenExperts = onOpenExperts
+                                onOpenExperts = {
+                                    if (onReferToExperts != null) {
+                                        showExpertConsentDialog = true
+                                    } else {
+                                        onOpenExperts()
+                                    }
+                                }
                             )
                         }
                     }
+                }
+
+                if (showExpertConsentDialog) {
+                    val lastUserQ = persistedMessages.lastOrNull { it.sender == "user" }?.text.orEmpty()
+                    val lastAiAns = persistedMessages.lastOrNull { it.sender != "user" && !it.isError }?.text.orEmpty()
+                    val summaryText = buildString {
+                        if (lastUserQ.isNotBlank()) append("Farmer Question: $lastUserQ\n")
+                        if (lastAiAns.isNotBlank()) append("AI Summary: ${lastAiAns.take(350)}")
+                    }
+                    ExpertReferralConsentDialog(
+                        currentLanguage = currentLanguage,
+                        cropName = activeCrop?.getName(currentLanguage).orEmpty(),
+                        summaryPreview = summaryText,
+                        hasPhotoAttachment = false,
+                        suggestedCategory = matchedExperts.firstOrNull()?.category ?: ExpertCategories.PLANT_DISEASE,
+                        sourceScreen = "KRISHAK_AI",
+                        onDismiss = { showExpertConsentDialog = false },
+                        onConfirmReferral = { draft ->
+                            showExpertConsentDialog = false
+                            onReferToExperts?.invoke(draft) ?: onOpenExperts()
+                        }
+                    )
                 }
 
                 // Stop Generation Control
@@ -1611,4 +1933,497 @@ fun KrishakAiScreen(
             }
         }
     }
+
+    if (showSoilDialog) {
+        SathiSoilInterpreterDialog(
+            currentLanguage = currentLanguage,
+            activeCrop = activeCrop,
+            savedReports = savedSoilReports,
+            onDismiss = { showSoilDialog = false },
+            onSaveOffline = { input ->
+                coroutineScope.launch {
+                    adminRepo.saveSoilReport(effectiveUserId, input, currentLanguage)
+                }
+            },
+            onAskSathiAi = { input, interp ->
+                showSoilDialog = false
+                val cropLabel = activeCrop?.getName(currentLanguage) ?: input.plotName.ifBlank { "My Farm" }
+                val prompt = when (currentLanguage) {
+                    AppLanguage.BENGALI -> "আমার মাটি পরীক্ষার রিপোর্ট (${cropLabel}) বিশ্লেষণ করে নিরাপদ জৈব ও সার ব্যবস্থাপনা পরামর্শ দিন।"
+                    AppLanguage.HINDI -> "मेरी मृदा परीक्षण रिपोर्ट (${cropLabel}) का विश्लेषण करके सुरक्षित जैविक व पोषण सलाह दें।"
+                    AppLanguage.ENGLISH -> "Please explain my Soil Health Report for $cropLabel and suggest safe organic and nutrient management steps."
+                }
+                executeQuery(
+                    queryText = prompt,
+                    bitmapToSend = null,
+                    allowMismatchCheck = false,
+                    targetCrop = activeCrop,
+                    extraGroundOverride = interp.summaryPromptBlock
+                )
+            }
+        )
+    }
+
+    if (showSavedSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSavedSheet = false },
+            sheetState = rememberModalBottomSheetState(),
+            containerColor = RoyalGreenSecondaryBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                    .testTag("sathi_saved_sheet"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = when (currentLanguage) {
+                        AppLanguage.BENGALI -> "🔖 সংরক্ষিত কৃষি পরামর্শ (${bookmarkedMessages.size})"
+                        AppLanguage.HINDI -> "🔖 सहेजी गई कृषि सलाह (${bookmarkedMessages.size})"
+                        AppLanguage.ENGLISH -> "🔖 Saved SATHI AI Answers (${bookmarkedMessages.size})"
+                    },
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = RoyalTextPrimary
+                )
+                HorizontalDivider(color = RoyalBorder)
+                if (bookmarkedMessages.isEmpty()) {
+                    Text(
+                        text = when (currentLanguage) {
+                            AppLanguage.BENGALI -> "এখনো কোনো উত্তর সংরক্ষণ করা হয়নি। যেকোনো উত্তরের বুকমার্ক আইকনে ট্যাপ করুন।"
+                            AppLanguage.HINDI -> "अभी कोई उत्तर सहेजा नहीं गया है। किसी भी उत्तर पर बुकमार्क आइकन टैप करें।"
+                            AppLanguage.ENGLISH -> "No saved answers yet. Tap the bookmark icon on any AI reply to save it for offline reading."
+                        },
+                        color = RoyalTextSecondary,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(bookmarkedMessages, key = { it.id }) { saved ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = RoyalGreenCardBg),
+                                border = BorderStroke(1.dp, RoyalBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (saved.searchQuery.isNotBlank()) {
+                                        Text(
+                                            text = "Q: ${saved.searchQuery}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = RoyalSoftGold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = saved.text,
+                                        fontSize = 13.sp,
+                                        color = RoyalTextPrimary,
+                                        lineHeight = 19.sp
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.End,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        TextButton(
+                                            onClick = { toggleSpeak("saved_${saved.id}", saved.text) },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(
+                                                text = if (speakingMessageId == "saved_${saved.id}") "Stop" else "🔊 Listen",
+                                                color = RoyalSoftGold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    dao.setMessageBookmarked(saved.id, effectiveUserId, false)
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Remove", color = RoyalTextSecondary, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showClearChatDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearChatDialog = false },
+            containerColor = RoyalGreenCardBg,
+            titleContentColor = RoyalSoftGold,
+            textContentColor = RoyalTextPrimary,
+            modifier = Modifier.testTag("sathi_clear_chat_dialog"),
+            title = {
+                Text(
+                    when (currentLanguage) {
+                        AppLanguage.BENGALI -> "বর্তমান আলোচনা মুছে ফেলবেন?"
+                        AppLanguage.HINDI -> "वर्तमान बातचीत साफ़ करें?"
+                        AppLanguage.ENGLISH -> "Clear Current Chat?"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    when (currentLanguage) {
+                        AppLanguage.BENGALI -> "এই সেশনের বার্তাগুলো মুছে ফেলা হবে (সংরক্ষিত বুকমার্ক ও মাটি রিপোর্ট অক্ষত থাকবে)।"
+                        AppLanguage.HINDI -> "इस सत्र के संदेश हटा दिए जाएंगे (सहेजे गए बुकमार्क व मृदा रिपोर्ट सुरक्षित रहेंगे)।"
+                        AppLanguage.ENGLISH -> "Messages in the active chat will be removed. Saved bookmarks and Soil Health reports remain safe."
+                    },
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val sId = currentSessionId
+                        showClearChatDialog = false
+                        if (sId != null) {
+                            coroutineScope.launch {
+                                dao.deleteMessagesForSession(sId, effectiveUserId)
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("sathi_confirm_clear_chat_btn")
+                ) {
+                    Text(
+                        when (currentLanguage) {
+                            AppLanguage.BENGALI -> "মুছুন"
+                            AppLanguage.HINDI -> "साफ़ करें"
+                            AppLanguage.ENGLISH -> "Clear"
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearChatDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        when (currentLanguage) {
+                            AppLanguage.BENGALI -> "বাতিল"
+                            AppLanguage.HINDI -> "रद्द करें"
+                            AppLanguage.ENGLISH -> "Cancel"
+                        },
+                        color = RoyalTextSecondary
+                    )
+                }
+            }
+        )
+    }
 }
+
+@Composable
+private fun SathiSoilInterpreterDialog(
+    currentLanguage: AppLanguage,
+    activeCrop: MasterCrop?,
+    savedReports: List<SoilHealthReportEntity>,
+    onDismiss: () -> Unit,
+    onSaveOffline: (SoilHealthInput) -> Unit,
+    onAskSathiAi: (SoilHealthInput, SoilHealthInterpretation) -> Unit
+) {
+    var plotName by remember { mutableStateOf("") }
+    var soilType by remember { mutableStateOf("") }
+    var phText by remember { mutableStateOf("") }
+    var ecText by remember { mutableStateOf("") }
+    var ocText by remember { mutableStateOf("") }
+    var nText by remember { mutableStateOf("") }
+    var pText by remember { mutableStateOf("") }
+    var kText by remember { mutableStateOf("") }
+    var sText by remember { mutableStateOf("") }
+    var znText by remember { mutableStateOf("") }
+    var bText by remember { mutableStateOf("") }
+    var feText by remember { mutableStateOf("") }
+    var labName by remember { mutableStateOf("") }
+    var latestInterp by remember { mutableStateOf<SoilHealthInterpretation?>(null) }
+
+    fun buildInput() = SoilHealthInput(
+        plotName = plotName.trim().ifBlank { "My Farm Plot" },
+        cropId = activeCrop?.cropId.orEmpty(),
+        soilType = soilType.trim(),
+        ph = phText.trim().toDoubleOrNull(),
+        ecDsM = ecText.trim().toDoubleOrNull(),
+        organicCarbonPct = ocText.trim().toDoubleOrNull(),
+        nitrogenKgHa = nText.trim().toDoubleOrNull(),
+        phosphorusKgHa = pText.trim().toDoubleOrNull(),
+        potassiumKgHa = kText.trim().toDoubleOrNull(),
+        sulphurPpm = sText.trim().toDoubleOrNull(),
+        zincPpm = znText.trim().toDoubleOrNull(),
+        boronPpm = bText.trim().toDoubleOrNull(),
+        ironPpm = feText.trim().toDoubleOrNull(),
+        labName = labName.trim()
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = RoyalGreenCardBg,
+            contentColor = RoyalTextPrimary,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 520.dp)
+                .testTag("sathi_soil_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = when (currentLanguage) {
+                        AppLanguage.BENGALI -> "🧪 মাটির স্বাস্থ্য কার্ড বিশ্লেষক (ICAR)"
+                        AppLanguage.HINDI -> "🧪 मृदा स्वास्थ्य कार्ड विश्लेषक (ICAR)"
+                        AppLanguage.ENGLISH -> "🧪 Soil Health Card Interpreter (ICAR)"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = RoyalSoftGold
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = when (currentLanguage) {
+                            AppLanguage.BENGALI -> "যে পরীক্ষাগুলো রিপোর্টে আছে শুধু সেগুলো লিখুন; ফাঁকা ঘর NOT_TESTED হিসেবে থাকবে।"
+                            AppLanguage.HINDI -> "केवल वे मान दर्ज करें जो लैब रिपोर्ट में हैं; खाली मान NOT_TESTED रहेंगे।"
+                            AppLanguage.ENGLISH -> "Enter only parameters printed on your lab card. Blank fields stay NOT_TESTED and are never guessed."
+                        },
+                        fontSize = 11.5.sp,
+                        color = RoyalTextSecondary
+                    )
+                    latestInterp?.let { interp ->
+                        Surface(
+                            color = RoyalGreenSecondaryBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth().testTag("sathi_soil_result_box")
+                        ) {
+                            Text(
+                                text = interp.localizedReport,
+                                fontSize = 11.5.sp,
+                                color = RoyalTextPrimary,
+                                lineHeight = 17.sp,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = plotName,
+                        onValueChange = { plotName = it },
+                        label = { Text("Plot / Garden Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("sathi_soil_plot_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = phText,
+                            onValueChange = { phText = it },
+                            label = { Text("pH") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_ph_input")
+                        )
+                        OutlinedTextField(
+                            value = ecText,
+                            onValueChange = { ecText = it },
+                            label = { Text("EC (dS/m)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_ec_input")
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = ocText,
+                            onValueChange = { ocText = it },
+                            label = { Text("OC %") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_oc_input")
+                        )
+                        OutlinedTextField(
+                            value = nText,
+                            onValueChange = { nText = it },
+                            label = { Text("N (kg/ha)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_n_input")
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = pText,
+                            onValueChange = { pText = it },
+                            label = { Text("P (kg/ha)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_p_input")
+                        )
+                        OutlinedTextField(
+                            value = kText,
+                            onValueChange = { kText = it },
+                            label = { Text("K (kg/ha)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_k_input")
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = sText,
+                            onValueChange = { sText = it },
+                            label = { Text("S (ppm)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_s_input")
+                        )
+                        OutlinedTextField(
+                            value = znText,
+                            onValueChange = { znText = it },
+                            label = { Text("Zn (ppm)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_zn_input")
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = bText,
+                            onValueChange = { bText = it },
+                            label = { Text("B (ppm)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_b_input")
+                        )
+                        OutlinedTextField(
+                            value = feText,
+                            onValueChange = { feText = it },
+                            label = { Text("Fe (ppm)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp).testTag("sathi_soil_fe_input")
+                        )
+                    }
+                    OutlinedTextField(
+                        value = soilType,
+                        onValueChange = { soilType = it },
+                        label = { Text("Soil Type (Loam / Clay / Sandy)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = labName,
+                        onValueChange = { labName = it },
+                        label = { Text("Testing Lab / KVK Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("sathi_soil_lab_input")
+                    )
+
+                    if (latestInterp == null && savedReports.isNotEmpty()) {
+                        Text(
+                            text = "Recent Saved Reports:",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = RoyalSoftGold
+                        )
+                        savedReports.take(2).forEach { rep ->
+                            Surface(
+                                color = RoyalGreenSecondaryBg,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, RoyalBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "${rep.plotName}: ${rep.interpretationSummary.take(180)}",
+                                    fontSize = 11.sp,
+                                    color = RoyalTextSecondary,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "বন্ধ করুন"
+                                AppLanguage.HINDI -> "बंद करें"
+                                AppLanguage.ENGLISH -> "Close"
+                            },
+                            color = RoyalTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val inp = buildInput()
+                            val interp = SoilHealthInterpreter.interpret(inp, currentLanguage)
+                            latestInterp = interp
+                            onSaveOffline(inp)
+                        },
+                        border = BorderStroke(1.dp, RoyalGold),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("sathi_soil_interpret_btn")
+                    ) {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "অফলাইন বিশ্লেষণ"
+                                AppLanguage.HINDI -> "ऑफ़लाइन जांच"
+                                AppLanguage.ENGLISH -> "Interpret"
+                            },
+                            color = RoyalSoftGold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val inp = buildInput()
+                            val interp = SoilHealthInterpreter.interpret(inp, currentLanguage)
+                            onSaveOffline(inp)
+                            onAskSathiAi(inp, interp)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGreenEmerald, contentColor = Color.White),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("sathi_soil_ask_ai_btn")
+                    ) {
+                        Text(
+                            when (currentLanguage) {
+                                AppLanguage.BENGALI -> "SATHI AI-কে বলুন"
+                                AppLanguage.HINDI -> "SATHI AI से पूछें"
+                                AppLanguage.ENGLISH -> "Ask AI"
+                            },
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

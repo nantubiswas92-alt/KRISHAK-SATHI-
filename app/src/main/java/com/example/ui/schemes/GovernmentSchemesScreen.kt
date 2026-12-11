@@ -1,5 +1,7 @@
 package com.example.ui.schemes
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -87,6 +89,7 @@ import com.example.data.model.SchemeFallbackText
 import com.example.data.model.SchemeFarmerType
 import com.example.data.model.SchemeGovLevel
 import com.example.data.remote.GovernmentSchemesRepository
+import com.example.util.safeStartActivity
 import com.example.ui.theme.RoyalAlertBg
 import com.example.ui.theme.RoyalAlertText
 import com.example.ui.theme.RoyalBorder
@@ -111,7 +114,8 @@ fun GovernmentSchemesScreen(
     onBack: () -> Unit,
     repositoryOverride: GovernmentSchemesRepository? = null,
     initialCategory: SchemeCategory? = null,
-    initialSearchQuery: String = ""
+    initialSearchQuery: String = "",
+    onOpenGovtInfo: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isAdmin = remember(userId) { UserSessionManager.isAdmin(context) }
@@ -262,47 +266,57 @@ fun GovernmentSchemesScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 920.dp),
+                        .widthIn(max = 920.dp)
+                        .testTag("schemes_lazy_column"),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // 1. Official Transparency & Disclaimer Banner
+                    // 1. Unified Government Services Hub Hero (Unofficial Ashoka Pillar visual + Independence Disclaimer + Status)
                     item {
-                        Surface(
-                            color = RoyalGreenSecondaryBg,
-                            border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.55f)),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("scheme_disclaimer_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Info,
-                                    contentDescription = null,
-                                    tint = RoyalGold,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = L10n.t("schemes_disclaimer_title", currentLanguage),
-                                        color = RoyalSoftGold,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
-                                    )
-                                    Text(
-                                        text = SchemeFallbackText.disclaimer(currentLanguage),
-                                        color = RoyalTextSecondary,
-                                        fontSize = 11.sp,
-                                        lineHeight = 16.sp
-                                    )
+                        UnifiedGovtHubHeroBanner(
+                            currentLanguage = currentLanguage,
+                            onOpenRegistrationStatus = onOpenGovtInfo
+                        )
+                    }
+
+                    // 1b. 10 Unified Government Service Categories & Official Portals
+                    item {
+                        UnifiedGovtCategoriesAndPortalsSection(
+                            currentLanguage = currentLanguage,
+                            activeGovLevel = filters.govLevel,
+                            activeCategory = filters.category,
+                            onSelectHubTile = { tile ->
+                                when {
+                                    tile.govLevel != null -> {
+                                        viewModel.setCategory(null)
+                                        viewModel.setGovLevel(
+                                            if (filters.govLevel == tile.govLevel) null else tile.govLevel
+                                        )
+                                    }
+                                    tile.category != null -> {
+                                        viewModel.setGovLevel(null)
+                                        viewModel.setCategory(
+                                            if (filters.category == tile.category) null else tile.category
+                                        )
+                                    }
                                 }
+                            },
+                            onOpenOfficialPortal = { url ->
+                                viewModel.openOfficialWebsite(context, url, currentLanguage)
+                            },
+                            onDialHelpline = {
+                                val errMsg = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "ডায়াল করা সম্ভব হয়নি"
+                                    AppLanguage.HINDI -> "कॉल डायल करना संभव नहीं हुआ"
+                                    AppLanguage.ENGLISH -> "Unable to open phone dialer"
+                                }
+                                safeStartActivity(
+                                    context,
+                                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:18001801551")),
+                                    errMsg
+                                )
                             }
-                        }
+                        )
                     }
 
                     // 2. Search Bar

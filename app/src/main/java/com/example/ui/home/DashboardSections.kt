@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Grass
@@ -97,6 +96,7 @@ import com.example.data.local.entity.ExpertCategories
 import com.example.data.local.entity.ExpertEntity
 import com.example.data.datasource.ExpertTranslations
 import com.example.data.model.AppLanguage
+import com.example.data.model.PublicPartnerProfile
 import com.example.ui.theme.EarthCardBorder
 import com.example.ui.theme.EarthInkPrimary
 import com.example.ui.theme.EarthInkSecondary
@@ -171,12 +171,7 @@ object DashboardCatalog {
             subKey = "dash_sec_scheme_sub",
             isWarmSurface = false,
             tiles = listOf(
-                HomeActionCard("govt_schemes", "dash_tile_scheme_all", "dash_tile_scheme_all_sub", "🏛", Icons.Default.AccountBalance, true, Color(0xFF087A50), R.drawable.dash_ico_govt_schemes),
-                HomeActionCard("scheme_subsidy", "dash_tile_scheme_subsidy", "dash_tile_scheme_subsidy_sub", "🚜", Icons.Default.Build, false, Color(0xFF0F766E), R.drawable.dash_ico_scheme_subsidy),
-                HomeActionCard("scheme_kisan_id", "dash_tile_scheme_kisan_id", "dash_tile_scheme_kisan_id_sub", "💳", Icons.Default.MonetizationOn, false, Color(0xFF1D4ED8), R.drawable.dash_ico_scheme_kisan_id),
-                HomeActionCard("scheme_insurance", "dash_tile_scheme_insurance", "dash_tile_scheme_insurance_sub", "🛡", Icons.Default.Security, false, Color(0xFF047857), R.drawable.dash_ico_scheme_insurance),
-                HomeActionCard("scheme_apply", "dash_tile_scheme_apply", "dash_tile_scheme_apply_sub", "📝", Icons.Default.Description, false, Color(0xFFB45309), R.drawable.dash_ico_scheme_apply),
-                HomeActionCard("scheme_loan", "dash_tile_scheme_loan", "dash_tile_scheme_loan_sub", "🏦", Icons.Default.MonetizationOn, false, Color(0xFF4338CA), R.drawable.dash_ico_scheme_loan)
+                HomeActionCard("govt_schemes", "dash_tile_scheme_all", "dash_tile_scheme_all_sub", "🏛", Icons.Default.AccountBalance, true, Color(0xFF087A50), R.drawable.dash_ico_govt_schemes)
             )
         ),
         DashboardSectionConfig(
@@ -201,12 +196,10 @@ object DashboardCatalog {
         HomeActionCard("community_forum", "card_forum_title", "card_forum_sub", "💬", Icons.Default.Forum, true, RoyalGreenEmerald, R.drawable.dash_ico_community_forum),
         HomeActionCard("expert", "card_expert_title", "card_expert_sub", "☎", Icons.Default.SupportAgent, true, RoyalGreenEmerald, R.drawable.dash_ico_expert),
         HomeActionCard("sell", "card_sell_title", "card_sell_sub", "🧺", Icons.Default.Storefront, false, RoyalGreenEmerald, R.drawable.dash_ico_sell),
-        HomeActionCard("govt_info", "card_govt_title", "card_govt_sub", "🏛", Icons.Default.AccountBalance, false, RoyalGreenEmerald, R.drawable.dash_ico_govt_info),
         HomeActionCard("ai", "card_ai_title", "card_ai_sub", "🤖", Icons.Default.SmartToy, true, Color(0xFF0E7A4E), R.drawable.dash_ico_ai),
         HomeActionCard("weather", "card_weather_title", "card_weather_sub", "🌦", Icons.Default.WbSunny, false, Color(0xFF0369A1), R.drawable.dash_ico_weather),
         HomeActionCard("tea", "card_tea_title", "card_tea_sub", "🍵", Icons.Default.Spa, false, Color(0xFF15803D), R.drawable.dash_ico_tea),
         HomeActionCard("orders", "card_orders_title", "card_orders_sub", "📦", Icons.Default.ShoppingBag, false, Color(0xFF7C4D12), R.drawable.dash_ico_orders),
-        HomeActionCard("calendar", "card_calendar_title", "card_calendar_sub", "📅", Icons.Default.EventNote, false, Color(0xFF0D6E6E), R.drawable.dash_ico_calendar),
         HomeActionCard("expense", "card_expense_title", "card_expense_sub", "💵", Icons.Default.AccountBalanceWallet, false, Color(0xFFB45309), R.drawable.dash_ico_expense),
         HomeActionCard("leading_farmers", "card_leading_farmers_title", "card_leading_farmers_sub", "🏆", Icons.Default.EmojiEvents, true, Color(0xFFD4AF37), R.drawable.dash_ico_leading_farmers),
         HomeActionCard("video_learning", "card_video_learning_title", "card_video_learning_sub", "🎬", Icons.Default.PlayCircle, true, Color(0xFF15803D), R.drawable.dash_ico_krishi_shiksha)
@@ -341,7 +334,8 @@ fun ExpertHomeShowcaseSection(
     horizontalPad: Dp,
     isDarkTheme: Boolean,
     onViewAllExperts: () -> Unit,
-    onTalkExpert: () -> Unit
+    onTalkExpert: () -> Unit,
+    publicExperts: List<PublicPartnerProfile> = emptyList()
 ) {
     Column(
         modifier = Modifier
@@ -388,7 +382,83 @@ fun ExpertHomeShowcaseSection(
             }
         }
 
-        if (experts.isNotEmpty()) {
+        if (publicExperts.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = horizontalPad),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(publicExperts.take(5), key = { it.userId }) { expert ->
+                    val cardBg = if (isDarkTheme) RoyalGreenCardBg else EarthSurfaceWhite
+                    val titleInk = if (isDarkTheme) RoyalTextPrimary else EarthInkPrimary
+                    val bodyInk = if (isDarkTheme) RoyalTextSecondary else EarthInkSecondary
+
+                    Card(
+                        modifier = Modifier
+                            .width(268.dp)
+                            .clickable { onTalkExpert() },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = cardBg),
+                        border = BorderStroke(1.dp, if (isDarkTheme) RoyalBorder else EarthCardBorder),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = expert.businessName,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = titleInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (expert.isVerifiedPartnerBadgeVisible()) {
+                                    Icon(
+                                        imageVector = Icons.Default.Verified,
+                                        contentDescription = "Verified Expert",
+                                        tint = if (isDarkTheme) RoyalSoftGold else EarthTrustBadgeText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = expert.qualifications.ifBlank { expert.expertiseSummary.ifBlank { expert.district } },
+                                fontSize = 11.5.sp,
+                                color = bodyInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (expert.ratingCount > 0) "⭐ ${"%.1f".format(expert.ratingAverage)} (${expert.ratingCount})" else "0 reviews",
+                                    color = if (isDarkTheme) RoyalSoftGold else EarthTrustBadgeText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Button(
+                                    onClick = onTalkExpert,
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoyalGreenEmerald, contentColor = Color.White),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 44.dp)
+                                ) {
+                                    Text(L10n.t("dash_more_info", language), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (experts.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = horizontalPad),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -503,6 +573,52 @@ fun ExpertHomeShowcaseSection(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPad)
+                    .clickable { onTalkExpert() },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = RoyalGreenCardBg),
+                border = BorderStroke(1.dp, RoyalBorder)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = when (language) {
+                                AppLanguage.BENGALI -> "সরকারি কিষাণ কল সেন্টার: ১৮০০-১৮০-১৫৫১"
+                                AppLanguage.HINDI -> "सरकारी किसान कॉल सेंटर: 1800-180-1551"
+                                AppLanguage.ENGLISH -> "Govt. Kisan Call Center: 1800-180-1551"
+                            },
+                            color = RoyalSoftGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = when (language) {
+                                AppLanguage.BENGALI -> "ফসলের ছবি পাঠিয়ে যাচাইকৃত কৃষি বিশেষজ্ঞদের প্রশ্ন করুন।"
+                                AppLanguage.HINDI -> "फसल की फोटो भेजकर सत्यापित कृषि विशेषज्ञों से प्रश्न पूछें।"
+                                AppLanguage.ENGLISH -> "Submit crop questions with photos to verified Agri Experts."
+                            },
+                            color = RoyalTextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Button(
+                        onClick = onTalkExpert,
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGreenEmerald, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(L10n.t("dash_expert_view_all", language), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

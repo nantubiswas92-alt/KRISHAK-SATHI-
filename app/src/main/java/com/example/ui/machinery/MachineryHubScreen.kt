@@ -133,6 +133,14 @@ fun MachineryHubScreen(
     repository: MachineryRepository? = null,
     onOpenManufacturers: () -> Unit = {},
     onOpenProductDetail: ((MachineryProduct) -> Unit)? = null,
+    onOpenConnectChat: ((
+        otherUserId: String,
+        otherName: String,
+        otherRoleLabel: String,
+        contextType: String,
+        contextId: String,
+        contextTitle: String
+    ) -> Unit)? = null,
     initialCategoryCode: String? = null,
     initialTabIndex: Int = 0
 ) {
@@ -987,6 +995,7 @@ fun MachineryHubScreen(
                     selectedMachineDetail = null
                     selectedServiceForBooking = svc
                 },
+                onOpenConnectChat = onOpenConnectChat,
                 onBack = { selectedMachineDetail = null }
             )
         }

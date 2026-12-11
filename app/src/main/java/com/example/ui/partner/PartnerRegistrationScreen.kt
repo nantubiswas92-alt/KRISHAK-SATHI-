@@ -142,11 +142,15 @@ fun PartnerRegistrationScreen(
     var businessLocation by remember(existingReg) { mutableStateOf(existingReg?.businessLocation.orEmpty()) }
     var district by remember(existingReg) { mutableStateOf(existingReg?.district ?: "Jalpaiguri") }
     var state by remember(existingReg) { mutableStateOf(existingReg?.state ?: "West Bengal") }
+    var cityOrTown by remember(existingReg) { mutableStateOf(existingReg?.cityOrTown ?: "Siliguri") }
     var pinCode by remember(existingReg) { mutableStateOf(existingReg?.pinCode.orEmpty()) }
     var serviceArea by remember(existingReg) { mutableStateOf(existingReg?.serviceArea.orEmpty()) }
     var serviceRadiusKm by remember(existingReg) {
         mutableStateOf((existingReg?.serviceRadiusKm ?: 35).toString())
     }
+    var expertiseSummary by remember(existingReg) { mutableStateOf(existingReg?.expertiseSummary.orEmpty()) }
+    var qualifications by remember(existingReg) { mutableStateOf(existingReg?.qualifications.orEmpty()) }
+    var languagesCsv by remember(existingReg) { mutableStateOf(existingReg?.languagesCsv ?: "bn,en") }
     var selectedCategories by remember(existingReg) {
         mutableStateOf(
             existingReg?.serviceCategories
@@ -197,8 +201,9 @@ fun PartnerRegistrationScreen(
     }
 
     val regStatus = PartnerRegistrationStatus.fromCode(existingReg?.status)
-    val isVerifiedPartner = existingReg?.isVerifiedPartner() == true ||
-        (membership?.platformVerified == true && membership?.hasApprovedPartnerRole() == true)
+    val isVerifiedPartner = (existingReg?.isVerifiedPartner() == true ||
+        (membership?.platformVerified == true && membership?.hasApprovedPartnerRole() == true)) &&
+        regStatus != PartnerRegistrationStatus.SUSPENDED
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -577,6 +582,24 @@ fun PartnerRegistrationScreen(
                                     maxItemsInEachRow = if (isNarrow) 1 else 3
                                 ) {
                                     OutlinedTextField(
+                                        value = cityOrTown,
+                                        onValueChange = { cityOrTown = it },
+                                        label = {
+                                            Text(
+                                                when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "শহর / ব্লক"
+                                                    AppLanguage.HINDI -> "शहर / कस्बा"
+                                                    AppLanguage.ENGLISH -> "City / Town"
+                                                }
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("partner_reg_city_input")
+                                    )
+                                    OutlinedTextField(
                                         value = district,
                                         onValueChange = { district = it },
                                         label = {
@@ -667,6 +690,100 @@ fun PartnerRegistrationScreen(
                                         singleLine = true,
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (AppUserRole.AGRICULTURAL_EXPERT in selectedCategories ||
+                            AppUserRole.FARM_SERVICE_PROVIDER in selectedCategories ||
+                            AppUserRole.DELIVERY_PARTNER in selectedCategories
+                        ) {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("partner_reg_role_specific_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            AppUserRole.AGRICULTURAL_EXPERT in selectedCategories -> when (currentLanguage) {
+                                                AppLanguage.BENGALI -> "বিশেষজ্ঞ যোগ্যতা ও অভিজ্ঞতা"
+                                                AppLanguage.HINDI -> "कृषि विशेषज्ञ योग्यता व विशेषज्ञता"
+                                                AppLanguage.ENGLISH -> "Expert Qualifications & Specialization"
+                                            }
+                                            AppUserRole.DELIVERY_PARTNER in selectedCategories -> when (currentLanguage) {
+                                                AppLanguage.BENGALI -> "ডেলিভারি যানবাহন ও কাজের এলাকা"
+                                                AppLanguage.HINDI -> "डिलीवरी वाहन व कार्य क्षेत्र"
+                                                AppLanguage.ENGLISH -> "Delivery Vehicle & Coverage Details"
+                                            }
+                                            else -> when (currentLanguage) {
+                                                AppLanguage.BENGALI -> "পরিষেবা দক্ষতা ও অভিজ্ঞতা"
+                                                AppLanguage.HINDI -> "सेवा दक्षता व अनुभव"
+                                                AppLanguage.ENGLISH -> "Service Specialization & Experience"
+                                            }
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = AgriTextPrimary
+                                    )
+                                    OutlinedTextField(
+                                        value = expertiseSummary,
+                                        onValueChange = { expertiseSummary = it },
+                                        label = {
+                                            Text(
+                                                when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "দক্ষতা / যানবাহন / বিশেষজ্ঞ ক্ষেত্র"
+                                                    AppLanguage.HINDI -> "विशेषज्ञता / वाहन / सेवा विवरण"
+                                                    AppLanguage.ENGLISH -> "Specialization / Vehicle / Service Scope"
+                                                }
+                                            )
+                                        },
+                                        minLines = 2,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("partner_reg_expertise_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = qualifications,
+                                        onValueChange = { qualifications = it },
+                                        label = {
+                                            Text(
+                                                when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "শিক্ষাগত যোগ্যতা / ড্রাইভিং লাইসেন্স / অভিজ্ঞতা"
+                                                    AppLanguage.HINDI -> "शैक्षिक योग्यता / लाइसेंस / अनुभव"
+                                                    AppLanguage.ENGLISH -> "Qualifications / License Class / Experience"
+                                                }
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("partner_reg_qualifications_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = languagesCsv,
+                                        onValueChange = { languagesCsv = it },
+                                        label = {
+                                            Text(
+                                                when (currentLanguage) {
+                                                    AppLanguage.BENGALI -> "কথোপকথনের ভাষা (যেমন bn,hi,en)"
+                                                    AppLanguage.HINDI -> "संवाद की भाषाएँ (जैसे bn,hi,en)"
+                                                    AppLanguage.ENGLISH -> "Spoken Languages (e.g. bn,hi,en)"
+                                                }
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
@@ -887,10 +1004,14 @@ fun PartnerRegistrationScreen(
                                                 businessLocation = businessLocation,
                                                 district = district,
                                                 state = state,
+                                                cityOrTown = cityOrTown,
                                                 pinCode = pinCode,
                                                 serviceCategories = selectedCategories.map { it.code },
                                                 serviceArea = serviceArea,
                                                 serviceRadiusKm = serviceRadiusKm.toLocalizedIntOrNull() ?: 35,
+                                                expertiseSummary = expertiseSummary,
+                                                qualifications = qualifications,
+                                                languagesCsv = languagesCsv,
                                                 documentType = documentType,
                                                 licenseNumber = licenseNumber,
                                                 gstNumber = gstNumber,
@@ -971,15 +1092,17 @@ private fun PartnerStatusLifecycleCard(
     onEditResubmit: () -> Unit
 ) {
     val status = PartnerRegistrationStatus.fromCode(registration?.status)
+    val isSuspended = status == PartnerRegistrationStatus.SUSPENDED
+    val isVerifiedActive = isVerifiedPartner && !isSuspended
     val accentColor = when {
-        isVerifiedPartner -> RoyalSuccessText
+        isSuspended || status == PartnerRegistrationStatus.REJECTED -> AgriAlertRed
+        isVerifiedActive -> RoyalSuccessText
         status == PartnerRegistrationStatus.UNDER_REVIEW -> Color(0xFF0288D1)
-        status == PartnerRegistrationStatus.REJECTED -> AgriAlertRed
         else -> RoyalGold
     }
     val containerColor = when {
-        isVerifiedPartner -> RoyalSuccessBg
-        status == PartnerRegistrationStatus.REJECTED -> com.example.ui.theme.RoyalAlertBg
+        isSuspended || status == PartnerRegistrationStatus.REJECTED -> com.example.ui.theme.RoyalAlertBg
+        isVerifiedActive -> RoyalSuccessBg
         else -> RoyalWarningBg
     }
 
@@ -1006,7 +1129,7 @@ private fun PartnerStatusLifecycleCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = if (isVerifiedPartner) Icons.Default.Verified else Icons.Default.HourglassTop,
+                        imageVector = if (isVerifiedActive) Icons.Default.Verified else if (isSuspended) Icons.Default.Warning else Icons.Default.HourglassTop,
                         contentDescription = null,
                         tint = accentColor
                     )
@@ -1023,7 +1146,7 @@ private fun PartnerStatusLifecycleCard(
                     )
                 }
 
-                if (isVerifiedPartner) {
+                if (isVerifiedActive) {
                     Surface(
                         color = RoyalGreenEmerald,
                         shape = RoundedCornerShape(20.dp),
@@ -1056,15 +1179,20 @@ private fun PartnerStatusLifecycleCard(
                 }
             }
 
-            // Lifecycle Stepper: Pending -> Under Review -> Approved / Rejected
+            // Lifecycle Stepper: Pending -> Under Review -> Approved / Rejected / Suspended
+            val terminalStep = when (status) {
+                PartnerRegistrationStatus.REJECTED -> PartnerRegistrationStatus.REJECTED
+                PartnerRegistrationStatus.SUSPENDED -> PartnerRegistrationStatus.SUSPENDED
+                else -> PartnerRegistrationStatus.APPROVED
+            }
             val steps = listOf(
                 PartnerRegistrationStatus.PENDING,
                 PartnerRegistrationStatus.UNDER_REVIEW,
-                if (status == PartnerRegistrationStatus.REJECTED) PartnerRegistrationStatus.REJECTED else PartnerRegistrationStatus.APPROVED
+                terminalStep
             )
             val currentIdx = when {
-                isVerifiedPartner || status == PartnerRegistrationStatus.APPROVED -> 2
-                status == PartnerRegistrationStatus.REJECTED -> 2
+                isSuspended || status == PartnerRegistrationStatus.REJECTED -> 2
+                isVerifiedActive || status == PartnerRegistrationStatus.APPROVED -> 2
                 status == PartnerRegistrationStatus.UNDER_REVIEW -> 1
                 else -> 0
             }
@@ -1076,7 +1204,7 @@ private fun PartnerStatusLifecycleCard(
                 steps.forEachIndexed { idx, stepStatus ->
                     val reached = idx <= currentIdx
                     val dotColor = if (reached) {
-                        if (stepStatus == PartnerRegistrationStatus.REJECTED) AgriAlertRed else AgriGreenPrimary
+                        if (stepStatus == PartnerRegistrationStatus.REJECTED || stepStatus == PartnerRegistrationStatus.SUSPENDED) AgriAlertRed else AgriGreenPrimary
                     } else {
                         Color.Gray.copy(alpha = 0.45f)
                     }
@@ -1128,13 +1256,21 @@ private fun PartnerStatusLifecycleCard(
                 }
             }
 
-            if (status == PartnerRegistrationStatus.REJECTED && !registration?.rejectionReason.isNullOrBlank()) {
+            if ((status == PartnerRegistrationStatus.REJECTED || isSuspended) && !registration?.rejectionReason.isNullOrBlank()) {
                 HorizontalDivider(color = AgriAlertRed.copy(alpha = 0.25f))
                 Text(
-                    text = when (currentLanguage) {
-                        AppLanguage.BENGALI -> "বাতিলের কারণ: ${registration?.rejectionReason}"
-                        AppLanguage.HINDI -> "अस्वीकृति का कारण: ${registration?.rejectionReason}"
-                        AppLanguage.ENGLISH -> "Rejection Reason: ${registration?.rejectionReason}"
+                    text = if (isSuspended) {
+                        when (currentLanguage) {
+                            AppLanguage.BENGALI -> "স্থগিতের কারণ: ${registration?.rejectionReason}"
+                            AppLanguage.HINDI -> "निलंबन का कारण: ${registration?.rejectionReason}"
+                            AppLanguage.ENGLISH -> "Suspension Notice: ${registration?.rejectionReason}"
+                        }
+                    } else {
+                        when (currentLanguage) {
+                            AppLanguage.BENGALI -> "বাতিলের কারণ: ${registration?.rejectionReason}"
+                            AppLanguage.HINDI -> "अस्वीकृति का कारण: ${registration?.rejectionReason}"
+                            AppLanguage.ENGLISH -> "Rejection Reason: ${registration?.rejectionReason}"
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
@@ -1142,7 +1278,7 @@ private fun PartnerStatusLifecycleCard(
                 )
             }
 
-            if (isVerifiedPartner) {
+            if (isVerifiedActive) {
                 Button(
                     onClick = onOpenPartnerDashboard,
                     modifier = Modifier

@@ -21,8 +21,8 @@ data class GeneralAiSessionEntity(
     val cropId: String = "",
     @ColumnInfo(defaultValue = "'GEMINI'")
     val providerUsed: String = "GEMINI",
-    @ColumnInfo(defaultValue = "'gemini-3.8-flash'")
-    val modelUsed: String = "gemini-3.8-flash"
+    @ColumnInfo(defaultValue = "'gemini-4-hydrogen'")
+    val modelUsed: String = "gemini-4-hydrogen"
 )
 
 @Entity(
@@ -45,8 +45,8 @@ data class GeneralAiMessageEntity(
     val imageBase64OrUri: String? = null,
     @ColumnInfo(defaultValue = "'GEMINI'")
     val providerUsed: String = "GEMINI",
-    @ColumnInfo(defaultValue = "'gemini-3.8-flash'")
-    val modelUsed: String = "gemini-3.8-flash",
+    @ColumnInfo(defaultValue = "'gemini-4-hydrogen'")
+    val modelUsed: String = "gemini-4-hydrogen",
     @ColumnInfo(defaultValue = "0")
     val fallbackUsed: Boolean = false,
     @ColumnInfo(defaultValue = "0")
@@ -56,5 +56,7 @@ data class GeneralAiMessageEntity(
     @ColumnInfo(defaultValue = "0")
     val feedbackVote: Int = 0, // 0 = none, 1 = helpful, -1 = not helpful
     @ColumnInfo(defaultValue = "''")
-    val feedbackNote: String = ""
+    val feedbackNote: String = "",
+    @ColumnInfo(defaultValue = "0")
+    val isBookmarked: Boolean = false
 )

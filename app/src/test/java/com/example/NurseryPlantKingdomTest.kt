@@ -376,6 +376,8 @@ class NurseryPlantKingdomTest {
         composeRule.onNodeWithTag("plant_kingdom_open_directory_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("plant_kingdom_open_map_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("plant_group_tab_all").assertIsDisplayed()
+        composeRule.onNodeWithTag("plant_kingdom_lazy_column")
+            .performScrollToNode(hasText("Rhododendron", substring = true))
         composeRule.onAllNodesWithText("Rhododendron")[0].assertIsDisplayed()
     }
 
@@ -396,7 +398,9 @@ class NurseryPlantKingdomTest {
 
         composeRule.onNodeWithTag("plant_detail_back_btn").assertIsDisplayed()
         composeRule.onNodeWithText("Meconopsis betonicifolia", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Fertilizer Guidance", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("plant_detail_lazy_column")
+            .performScrollToNode(hasText("Fertilizer Guidance", substring = true))
+        composeRule.onNodeWithText("Fertilizer Guidance", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("plant_detail_lazy_column")
             .performScrollToNode(hasText("Full Care Instructions", substring = true))
         composeRule.onNodeWithText("Full Care Instructions", substring = true).assertIsDisplayed()

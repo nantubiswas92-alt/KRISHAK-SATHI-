@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Krishak Sathi Nursery Live Delivery Map</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';" />
+    <style>
+        html, body, #deliveryMap {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            background: #102D23;
+            overflow: hidden;
+            font-family: sans-serif;
+        }
+        .leaflet-control-attribution {
+            background: rgba(16, 45, 35, 0.88) !important;
+            color: #D8E6DD !important;
+            font-size: 10px !important;
+        }
+        .pin-nursery {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #1B6B46;
+            border: 3px solid #FFFFFF;
+            box-shadow: 0 0 0 3px rgba(27, 107, 70, 0.4);
+        }
+        .pin-customer {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #D6B85D;
+            border: 3px solid #102D23;
+            box-shadow: 0 0 0 3px rgba(214, 184, 93, 0.4);
+        }
+        .pin-driver {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            background: #0284C7;
+            border: 3px solid #FFFFFF;
+            box-shadow: 0 0 0 5px rgba(2, 132, 199, 0.42);
+        }
+    </style>
+</head>
+<body>
+<div id="deliveryMap"></div>
+<script>
+    (function boot() {
+        var s = document.createElement('script');
+        s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        s.onload = initMap;
+        s.onerror = function() {
+            var fb = document.createElement('script');
+            fb.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+            fb.onload = initMap;
+            document.head.appendChild(fb);
+        };
+        document.head.appendChild(s);
+    })();
+
+    var map = null;
+    var nurseryMarker = null;
+    var customerMarker = null;
+    var driverMarker = null;
+    var pendingState = {
+        nurseryLat: null,
+        nurseryLon: null,
+        nurseryName: 'Nursery',
+        customerLat: null,
+        customerLon: null,
+        customerLabel: 'Delivery Destination',
+        driverLat: null,
+        driverLon: null,
+        driverLabel: 'Delivery Partner'
+    };
+
+    function initMap() {
+        if (typeof L === 'undefined') return;
+        var centerLat = pendingState.driverLat || pendingState.customerLat || pendingState.nurseryLat || 26.7271;
+        var centerLon = pendingState.driverLon || pendingState.customerLon || pendingState.nurseryLon || 88.3953;
+        map = L.map('deliveryMap', {
+            center: [centerLat, centerLon],
+            zoom: 13,
+            minZoom: 3,
+            maxZoom: 18,
+            zoomControl: true,
+            fadeAnimation: false,
+            zoomAnimation: false,
+            markerZoomAnimation: false
+        });
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 18,
+            keepBuffer: 1,
+            updateWhenIdle: true,
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(map);
+        renderMarkers();
+    }
+
+    function renderMarkers() {
+        if (!map) return;
+        var bounds = [];
+
+        if (pendingState.nurseryLat != null && pendingState.nurseryLon != null) {
+            var nPos = [pendingState.nurseryLat, pendingState.nurseryLon];
+            bounds.push(nPos);
+            if (!nurseryMarker) {
+                nurseryMarker = L.marker(nPos, {
+                    icon: L.divIcon({ className: '', html: '<div class="pin-nursery"></div>', iconSize: [24, 24], iconAnchor: [12, 12] })
+                }).addTo(map);
+            } else {
+                nurseryMarker.setLatLng(nPos);
+            }
+            nurseryMarker.bindPopup('<strong>Nursery:</strong> ' + String(pendingState.nurseryName || '').replace(/[<>]/g, ''));
+        } else if (nurseryMarker) {
+            map.removeLayer(nurseryMarker);
+            nurseryMarker = null;
+        }
+
+        if (pendingState.customerLat != null && pendingState.customerLon != null) {
+            var cPos = [pendingState.customerLat, pendingState.customerLon];
+            bounds.push(cPos);
+            if (!customerMarker) {
+                customerMarker = L.marker(cPos, {
+                    icon: L.divIcon({ className: '', html: '<div class="pin-customer"></div>', iconSize: [24, 24], iconAnchor: [12, 12] })
+                }).addTo(map);
+            } else {
+                customerMarker.setLatLng(cPos);
+            }
+            customerMarker.bindPopup('<strong>Dropoff:</strong> ' + String(pendingState.customerLabel || '').replace(/[<>]/g, ''));
+        } else if (customerMarker) {
+            map.removeLayer(customerMarker);
+            customerMarker = null;
+        }
+
+        if (pendingState.driverLat != null && pendingState.driverLon != null) {
+            var dPos = [pendingState.driverLat, pendingState.driverLon];
+            bounds.push(dPos);
+            if (!driverMarker) {
+                driverMarker = L.marker(dPos, {
+                    icon: L.divIcon({ className: '', html: '<div class="pin-driver"></div>', iconSize: [28, 28], iconAnchor: [14, 14] })
+                }).addTo(map);
+            } else {
+                driverMarker.setLatLng(dPos);
+            }
+            driverMarker.bindPopup('<strong>Live GPS:</strong> ' + String(pendingState.driverLabel || '').replace(/[<>]/g, ''));
+        } else if (driverMarker) {
+            map.removeLayer(driverMarker);
+            driverMarker = null;
+        }
+
+        if (bounds.length >= 2) {
+            map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15, animate: false });
+        } else if (bounds.length === 1) {
+            map.setView(bounds[0], 14, { animate: false });
+        }
+    }
+
+    window.updateDeliveryMarkers = function(jsonStr) {
+        try {
+            var data = JSON.parse(jsonStr);
+            pendingState = data;
+            renderMarkers();
+        } catch (e) {}
+    };
+</script>
+</body>
+</html>

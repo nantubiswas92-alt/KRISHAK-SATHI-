@@ -69,6 +69,10 @@ object HashRoutes {
     const val PARTNER_DASHBOARD = "#partner-dashboard"
     const val VIDEO_LEARNING = "#video-learning"
     const val ADMIN_VIDEO_LEARNING = "#admin-video-learning"
+    const val CONNECT = "#connect"
+    const val AGRI_EVENTS = "#agri-events"
+    const val AGRI_EVENTS_ADMIN = "#agri-events-admin"
+    const val EXPERT_ADMIN = "#expert-admin"
 
     fun normalize(rawRoute: String): String {
         val trimmed = rawRoute.trim()

@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Emerald globe sphere -->
+    <path android:pathData="M16,4a12,12 0,1 1,0 24a12,12 0,1 1,0 -24z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="5" android:startY="5" android:endX="27" android:endY="27" android:type="linear">
+                <item android:color="#2E7D5C" android:offset="0.0"/>
+                <item android:color="#102D23" android:offset="1.0"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Gold meridians & equator -->
+    <path android:pathData="M16,4a12,12 0,1 1,0 24a12,12 0,1 1,0 -24z" android:strokeWidth="1.5" android:strokeColor="#D6B85D"/>
+    <path android:pathData="M16,4c3.8,3.2 3.8,20.8 0,24c-3.8,-3.2 -3.8,-20.8 0,-24z" android:strokeWidth="1.4" android:strokeColor="#F0D887"/>
+    <path android:pathData="M4.5,16h23M6.5,10.5h19M6.5,21.5h19" android:strokeWidth="1.2" android:strokeColor="#D6B85D"/>
+</vector>

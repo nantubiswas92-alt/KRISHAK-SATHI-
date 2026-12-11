@@ -97,7 +97,7 @@ class LocalizationCoverageTest {
 
     @Test
     fun `verify L10n string maps have key parity and zero Bengali script bleed in Hindi and English`() {
-        val allowedNativeBengaliKeys = setOf("lang_bengali", "settings_language_desc")
+        val allowedNativeBengaliKeys = setOf("lang_bengali", "settings_language_desc", "prof_menu_language_sub")
 
         val missingInHindi = BengaliStrings.keys - HindiStrings.keys
         assertTrue("Keys missing in HindiStrings: $missingInHindi", missingInHindi.isEmpty())
@@ -457,20 +457,18 @@ class LocalizationCoverageTest {
         }
         roomDb.close()
 
-        // 5. Seeded Community Forum Posts & Comments
+        // 5. Community Forum starts honestly empty (zero synthetic/fake seed posts) & enums translate cleanly
         val forumRepo = ForumRepository({ null }, context)
-        val starterPosts = forumRepo.observePosts(isAdmin = true).first()
-        assertTrue("Expected starter forum posts", starterPosts.size >= 5)
-        for (post in starterPosts) {
+        val initialPosts = forumRepo.observePosts(isAdmin = true).first()
+        assertTrue("Expected zero synthetic starter forum posts", initialPosts.isEmpty())
+        for (topic in com.example.data.model.ForumTopic.entries) {
             for (lang in allLanguages) {
-                assertCleanLocalized("forumPost(${post.id}).title", lang, ForumStarterTranslations.getLocalizedTitle(post, lang))
-                assertCleanLocalized("forumPost(${post.id}).content", lang, ForumStarterTranslations.getLocalizedContent(post, lang))
+                assertCleanLocalized("forumTopic(${topic.code})", lang, topic.getLabel(lang))
             }
-            val comments = forumRepo.observeComments(post.id, isAdmin = true).first()
-            for (comment in comments) {
-                for (lang in allLanguages) {
-                    assertCleanLocalized("forumComment(${comment.id})", lang, ForumStarterTranslations.getLocalizedComment(comment, lang))
-                }
+        }
+        for (reason in com.example.data.model.ForumReportReason.entries) {
+            for (lang in allLanguages) {
+                assertCleanLocalized("forumReportReason(${reason.code})", lang, reason.getLabel(lang))
             }
         }
 

@@ -63,19 +63,21 @@ class PartnerRoleAndRegistrationTest {
     }
 
     @Test
-    fun `all seven marketplace roles exist and Administrator is excluded from partner registration choices`() {
+    fun `all nine marketplace roles exist and Administrator is excluded from partner registration choices`() {
         val allRoles = AppUserRole.values().toSet()
-        assertEquals(7, allRoles.size)
+        assertEquals(9, allRoles.size)
         assertTrue(AppUserRole.FARMER_CUSTOMER in allRoles)
         assertTrue(AppUserRole.NURSERY_SELLER in allRoles)
         assertTrue(AppUserRole.MACHINERY_DEALER in allRoles)
         assertTrue(AppUserRole.MACHINERY_RENTAL_OWNER in allRoles)
         assertTrue(AppUserRole.CROP_BUYER in allRoles)
         assertTrue(AppUserRole.FARM_SERVICE_PROVIDER in allRoles)
+        assertTrue(AppUserRole.DELIVERY_PARTNER in allRoles)
+        assertTrue(AppUserRole.AGRICULTURAL_EXPERT in allRoles)
         assertTrue(AppUserRole.ADMINISTRATOR in allRoles)
 
         val selectable = AppUserRole.partnerRegistrationChoices
-        assertEquals(5, selectable.size)
+        assertEquals(7, selectable.size)
         assertFalse(AppUserRole.ADMINISTRATOR in selectable)
         assertFalse(AppUserRole.FARMER_CUSTOMER in selectable)
     }
@@ -337,8 +339,8 @@ class PartnerRoleAndRegistrationTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("profile_verified_partner_badge").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("profile_become_partner_btn").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("profile_verified_partner_badge").assertIsDisplayed()
         composeRule.onNodeWithTag("profile_switch_partner_btn").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -425,8 +427,85 @@ class PartnerRoleAndRegistrationTest {
         composeRule.onNodeWithTag("partner_workspace_nursery_btn").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("partner_workspace_crop_buyer_btn").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("partner_workspace_machinery_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("partner_workspace_delivery_btn").assertDoesNotExist()
         composeRule.onNodeWithText("Switch", substring = true) // non-crashing sanity check
         composeRule.onNodeWithTag("partner_dashboard_switch_farmer_btn").performClick()
         assertTrue(switchedToFarmer)
+    }
+
+    @Test
+    fun `admin approval projects sanitized PublicPartnerProfile and suspend-unsuspend revokes and restores`() = runBlocking {
+        val uid = "expert_delivery_partner_77"
+        UserSessionManager.saveSession(
+            context,
+            UserSession(
+                userId = uid,
+                userName = "Dr. Anirban Sen",
+                email = "anirban@example.com",
+                role = UserSession.ROLE_FARMER,
+                authProvider = UserSession.PROVIDER_GOOGLE
+            )
+        )
+        val repo = PartnerRoleRepository(context)
+        val reg = repo.submitRegistration(
+            PartnerRegistration(
+                userId = uid,
+                applicantName = "Dr. Anirban Sen",
+                businessName = "North Bengal Soil & Agri Clinic",
+                contactPhone = "9832198321",
+                businessLocation = "Pradhan Nagar, Siliguri",
+                cityOrTown = "Siliguri",
+                district = "Darjeeling",
+                pinCode = "734003",
+                serviceCategories = listOf(AppUserRole.AGRICULTURAL_EXPERT.code, AppUserRole.DELIVERY_PARTNER.code),
+                serviceArea = "Siliguri & Jalpaiguri",
+                expertiseSummary = "Paddy blight & tea soil nutrition",
+                qualifications = "M.Sc. Agriculture",
+                licenseNumber = "WB-AGRI-EXP-991",
+                gstNumber = "19ABCDE1234F1Z5"
+            )
+        ).getOrThrow()
+
+        repo.adminApproveRegistration(
+            regId = reg.id,
+            grantedRoleCodes = listOf(AppUserRole.AGRICULTURAL_EXPERT.code, AppUserRole.DELIVERY_PARTNER.code),
+            adminNote = "Credentials verified",
+            adminEmail = UserSessionManager.ADMIN_EMAIL,
+            callerIsAdmin = true
+        ).getOrThrow()
+
+        val publicProfile = repo.observePublicPartner(uid).first()
+        assertNotNull(publicProfile)
+        assertTrue(publicProfile!!.isPubliclyAvailable())
+        assertTrue(publicProfile.isNorthBengalPriority())
+        assertEquals(0.0, publicProfile.ratingAverage, 0.001)
+        assertEquals(0, publicProfile.ratingCount)
+        assertTrue(AppUserRole.AGRICULTURAL_EXPERT in publicProfile.resolvedPartnerRoles())
+        assertTrue(AppUserRole.DELIVERY_PARTNER in publicProfile.resolvedPartnerRoles())
+
+        // Suspend partner -> revokes roles, verified badge, and hides from public discovery
+        val suspended = repo.adminSuspendPartner(
+            regId = reg.id,
+            reason = "Document renewal overdue",
+            adminEmail = UserSessionManager.ADMIN_EMAIL,
+            callerIsAdmin = true
+        ).getOrThrow()
+        assertEquals(PartnerRegistrationStatus.SUSPENDED.code, suspended.status)
+        assertFalse(UserSessionManager.hasApprovedPartnerRole(context))
+        val hiddenAfterSuspend = repo.observePublicPartners().first()
+        assertTrue(hiddenAfterSuspend.none { it.userId == uid })
+
+        // Unsuspend -> restores roles & public listing
+        val restored = repo.adminUnsuspendPartner(
+            regId = reg.id,
+            adminEmail = UserSessionManager.ADMIN_EMAIL,
+            callerIsAdmin = true
+        ).getOrThrow()
+        assertEquals(PartnerRegistrationStatus.APPROVED.code, restored.status)
+        assertTrue(restored.isVerifiedPartner())
+        assertTrue(UserSessionManager.hasApprovedPartnerRole(context))
+        val restoredPublic = repo.observePublicPartner(uid).first()
+        assertNotNull(restoredPublic)
+        assertTrue(restoredPublic!!.isPubliclyAvailable())
     }
 }

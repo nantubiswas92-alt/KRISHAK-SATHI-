@@ -1,5 +1,7 @@
 package com.example.ui.nursery
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,11 +40,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import com.example.data.datasource.PlantKingdomCatalog
 import com.example.data.local.session.UserSessionManager
 import com.example.data.model.*
 import com.example.data.remote.MachineryImageStorageManager
 import com.example.data.remote.NurseryApplicationRepository
+import com.example.data.remote.NurseryDeliveryRepository
 import com.example.data.remote.NurseryProductRepository
 import com.example.data.repository.TrustAndSafetyRepository
 import com.example.ui.components.OfflineModeBanner
@@ -75,6 +79,7 @@ fun NurserySellerDashboardScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val productRepo = remember { NurseryProductRepository(context) }
+    val deliveryRepo = remember { NurseryDeliveryRepository(context) }
 
     val applications by repository.allApplicationsFlow.collectAsState(initial = emptyList())
     val myNursery = remember(applications, userId) {
@@ -111,6 +116,7 @@ fun NurserySellerDashboardScreen(
         syncErrorMessage = null
         coroutineScope.launch {
             val res = productRepo.pullFromFirestore(sellerUserId = userId, isAdmin = isAdmin)
+            deliveryRepo.pullDeliveryPartnersFromFirestore()
             isSyncing = false
             if (res.isFailure) {
                 syncErrorMessage = res.exceptionOrNull()?.localizedMessage ?: "Cloud sync failed"
@@ -121,6 +127,7 @@ fun NurserySellerDashboardScreen(
     LaunchedEffect(userId, isOwner) {
         if (isOwner && UserSessionManager.hasCloudFirebaseSession(context)) {
             refreshFromCloud()
+            productRepo.observeLiveOrdersRealtime(userId = userId, isAdmin = isAdmin).collect {}
         }
     }
 
@@ -215,6 +222,7 @@ fun NurserySellerDashboardScreen(
     // Products, Orders & Real Metrics State
     val sellerProducts by productRepo.observeProductsBySeller(userId).collectAsState(initial = emptyList())
     val sellerOrders by productRepo.observeOrdersForSeller(userId).collectAsState(initial = emptyList())
+    val approvedAvailableDrivers by deliveryRepo.observeApprovedAvailablePartners().collectAsState(initial = emptyList())
     val metrics by productRepo.getMetricsForSeller(userId).collectAsState(initial = SellerDashboardMetrics())
 
     // 9 Navigation Tabs:
@@ -547,59 +555,10 @@ fun NurserySellerDashboardScreen(
                 )
                 5 -> SellerOrdersTab(
                     orders = sellerOrders,
+                    sellerUserId = userId,
+                    approvedAvailableDrivers = approvedAvailableDrivers,
                     currentLanguage = currentLanguage,
-                    onAcceptOrder = { ord ->
-                        coroutineScope.launch {
-                            val res = productRepo.acceptOrder(ord.id, userId)
-                            if (res.isSuccess) {
-                                Toast.makeText(context, L10n.t("toast_order_accepted", currentLanguage), Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    res.exceptionOrNull()?.message ?: "Failed to accept order",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    onCompleteOrder = { ord ->
-                        coroutineScope.launch {
-                            val res = productRepo.completeOrder(ord.id, userId)
-                            if (res.isSuccess) {
-                                Toast.makeText(context, L10n.t("toast_order_completed", currentLanguage), Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    res.exceptionOrNull()?.message ?: "Failed to complete order",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    onCancelOrder = { ord ->
-                        coroutineScope.launch {
-                            val cancelReason = when (currentLanguage) {
-                                AppLanguage.BENGALI -> "বিক্রেতা কর্তৃক বাতিল"
-                                AppLanguage.HINDI -> "विक्रेता द्वारा रद्द"
-                                AppLanguage.ENGLISH -> "Cancelled by Seller"
-                            }
-                            val res = productRepo.cancelOrderAndRestoreStock(
-                                orderId = ord.id,
-                                reason = cancelReason,
-                                lang = currentLanguage,
-                                actorUserId = userId
-                            )
-                            if (res.isSuccess) {
-                                Toast.makeText(context, L10n.t("toast_order_cancelled", currentLanguage), Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    res.exceptionOrNull()?.message ?: "Failed to cancel order",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    }
+                    productRepo = productRepo
                 )
                 6 -> SellerSalesHistoryTab(
                     orders = sellerOrders,
@@ -1211,6 +1170,8 @@ private fun SellerAddProductTab(
             }
         )
     }
+    var variety by remember { mutableStateOf("") }
+    var plantAge by remember { mutableStateOf("") }
     var careInstructions by remember {
         mutableStateOf(
             when (currentLanguage) {
@@ -1222,6 +1183,10 @@ private fun SellerAddProductTab(
     }
     var deliveryAvailable by remember { mutableStateOf(true) }
     var deliveryRadius by remember { mutableStateOf("30") }
+    var deliveryChargeText by remember { mutableStateOf("40") }
+    var serviceAreasText by remember {
+        mutableStateOf(nursery?.cityOrTown?.ifBlank { "Siliguri, Jalpaiguri" } ?: "Siliguri, Jalpaiguri")
+    }
     var location by remember {
         mutableStateOf(
             nursery?.cityOrTown ?: when (currentLanguage) {
@@ -1258,6 +1223,56 @@ private fun SellerAddProductTab(
                     Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bmp ->
+        if (bmp != null) {
+            isUploadingPhoto = true
+            photoUploadError = null
+            coroutineScope.launch {
+                val uploadRes = MachineryImageStorageManager.uploadNurseryProductBitmap(
+                    sellerUserId = sellerUserId,
+                    bitmap = bmp
+                )
+                isUploadingPhoto = false
+                if (uploadRes.isSuccess) {
+                    imagesList.add(uploadRes.getOrThrow().downloadUrl)
+                } else {
+                    val errMsg = uploadRes.exceptionOrNull()?.localizedMessage
+                        ?: "Camera photo upload requires Google Sign-In and network connection."
+                    photoUploadError = errMsg
+                    Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            runCatching { cameraCaptureLauncher.launch(null) }.onFailure {
+                Toast.makeText(
+                    context,
+                    when (currentLanguage) {
+                        AppLanguage.BENGALI -> "ক্যামেরা খোলা যায়নি, অনুগ্রহ করে গ্যালারি থেকে ছবি দিন।"
+                        AppLanguage.HINDI -> "कैमरा नहीं खुल सका, कृपया गैलरी से फ़ोटो चुनें।"
+                        AppLanguage.ENGLISH -> "Camera unavailable. Please pick an image from gallery."
+                    },
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            Toast.makeText(
+                context,
+                when (currentLanguage) {
+                    AppLanguage.BENGALI -> "ক্যামেরা অনুমতি দেওয়া হয়নি। আপনি গ্যালারি থেকে ছবি যোগ করতে পারবেন।"
+                    AppLanguage.HINDI -> "कैमरा अनुमति नहीं मिली। आप गैलरी से फ़ोटो जोड़ सकते हैं।"
+                    AppLanguage.ENGLISH -> "Camera permission declined. You can still select photos from gallery."
+                },
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -1390,6 +1405,32 @@ private fun SellerAddProductTab(
                     Text(L10n.t("btn_add_another_image", currentLanguage), fontSize = 12.sp)
                 }
             }
+            TextButton(
+                enabled = !isUploadingPhoto,
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        runCatching { cameraCaptureLauncher.launch(null) }
+                    } else {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("nursery_seller_camera_photo_btn")
+            ) {
+                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = when (currentLanguage) {
+                        AppLanguage.BENGALI -> "ক্যামেরায় ছবি তুলুন"
+                        AppLanguage.HINDI -> "कैमरे से फ़ोटो लें"
+                        AppLanguage.ENGLISH -> "Take Photo"
+                    },
+                    fontSize = 12.sp
+                )
+            }
         }
         if (!photoUploadError.isNullOrBlank()) {
             Text(
@@ -1494,6 +1535,27 @@ private fun SellerAddProductTab(
             }
         }
 
+        // 7b. Variety & Plant Age
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = variety,
+                onValueChange = { variety = it },
+                label = { Text(L10n.t("nursery_variety_label", currentLanguage)) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = plantAge,
+                onValueChange = { plantAge = it },
+                label = { Text(L10n.t("nursery_plant_age_label", currentLanguage)) },
+                placeholder = { Text("e.g. 6 Months") },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                singleLine = true
+            )
+        }
+
         // 8. Plant Care Instructions
         OutlinedTextField(
             value = careInstructions,
@@ -1504,7 +1566,7 @@ private fun SellerAddProductTab(
             shape = RoundedCornerShape(12.dp)
         )
 
-        // 9. Delivery Availability Switch & Radius
+        // 9. Delivery Availability Switch, Radius, Charge & Service Areas
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1519,11 +1581,36 @@ private fun SellerAddProductTab(
         }
 
         if (deliveryAvailable) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = deliveryRadius,
+                    onValueChange = { deliveryRadius = it },
+                    label = { Text(L10n.t("field_delivery_radius", currentLanguage)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = deliveryChargeText,
+                    onValueChange = { deliveryChargeText = it },
+                    label = { Text("${L10n.t("nursery_delivery_fee", currentLanguage)} (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
             OutlinedTextField(
-                value = deliveryRadius,
-                onValueChange = { deliveryRadius = it },
-                label = { Text(L10n.t("field_delivery_radius", currentLanguage)) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                value = serviceAreasText,
+                onValueChange = { serviceAreasText = it },
+                label = {
+                    Text(
+                        when (currentLanguage) {
+                            AppLanguage.BENGALI -> "ডেলিভারি এলাকা / ব্লক (কমা দিয়ে লিখুন)"
+                            AppLanguage.HINDI -> "डिलीवरी क्षेत्र / ब्लॉक (कॉमा से लिखें)"
+                            AppLanguage.ENGLISH -> "Delivery Service Areas (comma separated)"
+                        }
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
@@ -1571,9 +1658,13 @@ private fun SellerAddProductTab(
                     availableStock = stockInt ?: 10,
                     plantSize = plantSize.trim(),
                     plantType = plantType.trim(),
+                    variety = variety.trim(),
+                    plantAge = plantAge.trim(),
                     plantCareInstructions = careInstructions.trim(),
                     deliveryAvailable = deliveryAvailable,
                     deliveryRadiusKm = deliveryRadius.toLocalizedIntOrNull() ?: 30,
+                    deliveryCharge = if (deliveryAvailable) (deliveryChargeText.toLocalizedDoubleOrNull() ?: 0.0) else 0.0,
+                    serviceAreasCsv = serviceAreasText.trim(),
                     productLocation = location.trim(),
                     isApproved = true,
                     status = "ACTIVE",
@@ -2008,22 +2099,46 @@ private fun SellerInventoryTab(
 }
 
 // -----------------------------------------------------------------------------
-// TAB 5: ORDERS & ORDER WORKFLOW (New, Accepted, Completed, Cancelled)
+// TAB 5: ORDERS & ORDER WORKFLOW (Placed -> Accepted -> Packing -> Ready -> Delivery/Pickup)
 // -----------------------------------------------------------------------------
 @Composable
 private fun SellerOrdersTab(
     orders: List<NurseryOrder>,
+    sellerUserId: String,
+    approvedAvailableDrivers: List<DeliveryPartnerProfile>,
     currentLanguage: AppLanguage,
-    onAcceptOrder: (NurseryOrder) -> Unit,
-    onCompleteOrder: (NurseryOrder) -> Unit,
-    onCancelOrder: (NurseryOrder) -> Unit
+    productRepo: NurseryProductRepository
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var selectedOrderFilter by remember { mutableStateOf("ALL") }
+    var rejectTarget by remember { mutableStateOf<NurseryOrder?>(null) }
+    var rejectReason by remember { mutableStateOf("") }
+    var assignDriverTarget by remember { mutableStateOf<NurseryOrder?>(null) }
+    var selfPickupOtpTarget by remember { mutableStateOf<NurseryOrder?>(null) }
+    var selfPickupOtpInput by remember { mutableStateOf("") }
 
     val filtered = remember(orders, selectedOrderFilter) {
         when (selectedOrderFilter) {
-            "ALL" -> orders
-            else -> orders.filter { it.status.equals(selectedOrderFilter, ignoreCase = true) }
+            "PLACED" -> orders.filter { it.normalizedStatus == NurseryOrderStatus.ORDER_PLACED }
+            "PREPARING" -> orders.filter {
+                it.normalizedStatus in setOf(
+                    NurseryOrderStatus.SELLER_ACCEPTED,
+                    NurseryOrderStatus.PACKING,
+                    NurseryOrderStatus.READY_FOR_DISPATCH
+                )
+            }
+            "TRANSIT" -> orders.filter { it.normalizedStatus.allowsLiveGpsTracking }
+            "DELIVERED" -> orders.filter { it.normalizedStatus == NurseryOrderStatus.DELIVERED }
+            "ISSUES" -> orders.filter {
+                it.normalizedStatus in setOf(
+                    NurseryOrderStatus.REJECTED_BY_SELLER,
+                    NurseryOrderStatus.CANCELLED_BY_CUSTOMER,
+                    NurseryOrderStatus.FAILED_DELIVERY,
+                    NurseryOrderStatus.DISPUTED
+                )
+            }
+            else -> orders
         }
     }
 
@@ -2033,19 +2148,15 @@ private fun SellerOrdersTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Filter Chips
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val filters = listOf(
-                    "ALL" to when (currentLanguage) {
-                        AppLanguage.BENGALI -> "সবগুলো (${orders.size})"
-                        AppLanguage.HINDI -> "सभी (${orders.size})"
-                        AppLanguage.ENGLISH -> "All (${orders.size})"
-                    },
-                    "NEW" to L10n.t("order_tab_new", currentLanguage),
-                    "ACCEPTED" to L10n.t("order_tab_accepted", currentLanguage),
-                    "COMPLETED" to L10n.t("order_tab_completed", currentLanguage),
-                    "CANCELLED" to L10n.t("order_tab_cancelled", currentLanguage)
+                    "ALL" to "All (${orders.size})",
+                    "PLACED" to NurseryOrderStatus.ORDER_PLACED.getDisplayName(currentLanguage),
+                    "PREPARING" to "${NurseryOrderStatus.SELLER_ACCEPTED.getDisplayName(currentLanguage)} / ${NurseryOrderStatus.PACKING.getDisplayName(currentLanguage)}",
+                    "TRANSIT" to NurseryOrderStatus.OUT_FOR_DELIVERY.getDisplayName(currentLanguage),
+                    "DELIVERED" to NurseryOrderStatus.DELIVERED.getDisplayName(currentLanguage),
+                    "ISSUES" to NurseryOrderStatus.REJECTED_BY_SELLER.getDisplayName(currentLanguage)
                 )
                 items(filters) { (code, label) ->
                     FilterChip(
@@ -2068,12 +2179,188 @@ private fun SellerOrdersTab(
                 SellerOrderFullCard(
                     order = ord,
                     currentLanguage = currentLanguage,
-                    onAccept = { onAcceptOrder(ord) },
-                    onComplete = { onCompleteOrder(ord) },
-                    onCancel = { onCancelOrder(ord) }
+                    onAccept = {
+                        scope.launch {
+                            val res = productRepo.acceptOrder(ord.id, sellerUserId, currentLanguage)
+                            Toast.makeText(
+                                context,
+                                if (res.isSuccess) L10n.t("toast_order_accepted", currentLanguage) else res.exceptionOrNull()?.localizedMessage ?: "Failed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onMarkPacking = {
+                        scope.launch {
+                            val res = productRepo.markOrderPacking(ord.id, sellerUserId, currentLanguage)
+                            Toast.makeText(
+                                context,
+                                if (res.isSuccess) NurseryOrderStatus.PACKING.getDisplayName(currentLanguage) else res.exceptionOrNull()?.localizedMessage ?: "Failed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onMarkReady = {
+                        scope.launch {
+                            val res = productRepo.markOrderReadyForDispatch(ord.id, sellerUserId, currentLanguage)
+                            Toast.makeText(
+                                context,
+                                if (res.isSuccess) NurseryOrderStatus.READY_FOR_DISPATCH.getDisplayName(currentLanguage) else res.exceptionOrNull()?.localizedMessage ?: "Failed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onAssignDriver = { assignDriverTarget = ord },
+                    onVerifySelfPickupOtp = {
+                        selfPickupOtpInput = ""
+                        selfPickupOtpTarget = ord
+                    },
+                    onReject = {
+                        rejectReason = ""
+                        rejectTarget = ord
+                    },
+                    onCancel = {
+                        scope.launch {
+                            val res = productRepo.cancelOrderAndRestoreStock(
+                                orderId = ord.id,
+                                reason = "Cancelled by Seller",
+                                lang = currentLanguage,
+                                actorUserId = sellerUserId
+                            )
+                            Toast.makeText(
+                                context,
+                                if (res.isSuccess) L10n.t("toast_order_cancelled", currentLanguage) else res.exceptionOrNull()?.localizedMessage ?: "Failed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
                 )
             }
         }
+    }
+
+    rejectTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { rejectTarget = null },
+            title = { Text(L10n.t("nursery_seller_reject_btn", currentLanguage), fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = rejectReason,
+                    onValueChange = { rejectReason = it },
+                    label = { Text("Reason *") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val res = productRepo.rejectOrderBySeller(target.id, sellerUserId, rejectReason, currentLanguage)
+                            Toast.makeText(
+                                context,
+                                if (res.isSuccess) NurseryOrderStatus.REJECTED_BY_SELLER.getDisplayName(currentLanguage) else res.exceptionOrNull()?.localizedMessage ?: "Failed",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            if (res.isSuccess) rejectTarget = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(L10n.t("nursery_seller_reject_btn", currentLanguage))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { rejectTarget = null }) { Text(L10n.t("btn_cancel", currentLanguage)) }
+            }
+        )
+    }
+
+    assignDriverTarget?.let { target ->
+        val eligibleDrivers = remember(approvedAvailableDrivers) {
+            approvedAvailableDrivers.filter { it.isApproved && it.isAvailable }
+        }
+        AlertDialog(
+            onDismissRequest = { assignDriverTarget = null },
+            title = { Text(L10n.t("nursery_assign_driver_btn", currentLanguage), fontWeight = FontWeight.Bold) },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (eligibleDrivers.isEmpty()) {
+                        item {
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.BENGALI -> "বর্তমানে কোনো অনুমোদিত ও উপলব্ধ ডেলিভারি পার্টনার ডিউটিতে নেই।"
+                                    AppLanguage.HINDI -> "वर्तमान में कोई स्वीकृत व उपलब्ध डिलीवरी पार्टनर ड्यूटी पर नहीं है।"
+                                    AppLanguage.ENGLISH -> "No approved & available delivery partners are currently on duty."
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        items(eligibleDrivers, key = { it.userId }) { driver ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    scope.launch {
+                                        val res = productRepo.assignDeliveryPartner(target.id, sellerUserId, driver, currentLanguage)
+                                        Toast.makeText(
+                                            context,
+                                            if (res.isSuccess) "Assigned ${driver.fullName}" else res.exceptionOrNull()?.localizedMessage ?: "Failed",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        if (res.isSuccess) assignDriverTarget = null
+                                    }
+                                },
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(driver.fullName, fontWeight = FontWeight.Bold)
+                                    Text("${driver.vehicleType} • ${driver.district} • ${driver.phone}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { assignDriverTarget = null }) { Text(L10n.t("btn_cancel", currentLanguage)) }
+            }
+        )
+    }
+
+    selfPickupOtpTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { selfPickupOtpTarget = null },
+            title = { Text(L10n.t("nursery_enter_otp_title", currentLanguage), fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = selfPickupOtpInput,
+                    onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) selfPickupOtpInput = it },
+                    label = { Text(L10n.t("nursery_enter_otp_hint", currentLanguage)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val res = productRepo.verifySelfPickupWithOtp(target.id, sellerUserId, selfPickupOtpInput, currentLanguage)
+                            Toast.makeText(
+                                context,
+                                if (res.isSuccess) NurseryOrderStatus.DELIVERED.getDisplayName(currentLanguage) else res.exceptionOrNull()?.localizedMessage ?: "Invalid OTP",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            if (res.isSuccess) selfPickupOtpTarget = null
+                        }
+                    },
+                    enabled = selfPickupOtpInput.length == 6
+                ) {
+                    Text(L10n.t("nursery_verify_otp_deliver", currentLanguage))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selfPickupOtpTarget = null }) { Text(L10n.t("btn_cancel", currentLanguage)) }
+            }
+        )
     }
 }
 
@@ -2083,35 +2370,31 @@ private fun SellerOrderFullCard(
     order: NurseryOrder,
     currentLanguage: AppLanguage,
     onAccept: () -> Unit,
-    onComplete: () -> Unit,
+    onMarkPacking: () -> Unit,
+    onMarkReady: () -> Unit,
+    onAssignDriver: () -> Unit,
+    onVerifySelfPickupOtp: () -> Unit,
+    onReject: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val (statusBg, statusFg, statusText) = when (order.status) {
-        "NEW" -> Triple(com.example.ui.theme.RoyalWarningBg, com.example.ui.theme.RoyalSoftGold, when (currentLanguage) {
-            AppLanguage.BENGALI -> "নতুন অর্ডার"
-            AppLanguage.HINDI -> "नया ऑर्डर"
-            AppLanguage.ENGLISH -> "New Order"
-        })
-        "ACCEPTED" -> Triple(com.example.ui.theme.RoyalInfoBg, com.example.ui.theme.RoyalInfoText, when (currentLanguage) {
-            AppLanguage.BENGALI -> "গৃহীত ও প্রস্তুত"
-            AppLanguage.HINDI -> "स्वीकृत व तैयार"
-            AppLanguage.ENGLISH -> "Accepted"
-        })
-        "COMPLETED" -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, when (currentLanguage) {
-            AppLanguage.BENGALI -> "সম্পন্ন"
-            AppLanguage.HINDI -> "पूर्ण"
-            AppLanguage.ENGLISH -> "Completed"
-        })
-        "CANCELLED" -> Triple(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, when (currentLanguage) {
-            AppLanguage.BENGALI -> "বাতিল"
-            AppLanguage.HINDI -> "रद्द"
-            AppLanguage.ENGLISH -> "Cancelled"
-        })
-        else -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, order.status)
+    val st = order.normalizedStatus
+    val statusBg = when {
+        st == NurseryOrderStatus.DELIVERED -> MaterialTheme.colorScheme.primaryContainer
+        st in setOf(NurseryOrderStatus.REJECTED_BY_SELLER, NurseryOrderStatus.CANCELLED_BY_CUSTOMER, NurseryOrderStatus.FAILED_DELIVERY, NurseryOrderStatus.DISPUTED) ->
+            MaterialTheme.colorScheme.errorContainer
+        st == NurseryOrderStatus.ORDER_PLACED -> com.example.ui.theme.RoyalWarningBg
+        else -> com.example.ui.theme.RoyalInfoBg
+    }
+    val statusFg = when {
+        st == NurseryOrderStatus.DELIVERED -> MaterialTheme.colorScheme.onPrimaryContainer
+        st in setOf(NurseryOrderStatus.REJECTED_BY_SELLER, NurseryOrderStatus.CANCELLED_BY_CUSTOMER, NurseryOrderStatus.FAILED_DELIVERY, NurseryOrderStatus.DISPUTED) ->
+            MaterialTheme.colorScheme.onErrorContainer
+        st == NurseryOrderStatus.ORDER_PLACED -> com.example.ui.theme.RoyalSoftGold
+        else -> com.example.ui.theme.RoyalInfoText
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("seller_order_card_${order.id}"),
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -2123,14 +2406,10 @@ private fun SellerOrderFullCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = order.orderNumber,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Text(order.orderNumber, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 Surface(color = statusBg, shape = RoundedCornerShape(6.dp)) {
                     Text(
-                        text = statusText,
+                        text = st.getDisplayName(currentLanguage),
                         color = statusFg,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelSmall,
@@ -2142,11 +2421,17 @@ private fun SellerOrderFullCard(
             val dispCustomer = com.example.data.datasource.NurseryTranslations.getOrderCustomerName(order, currentLanguage)
             val dispAddress = com.example.data.datasource.NurseryTranslations.getOrderAddress(order, currentLanguage)
             Text("${L10n.t("order_buyer_label", currentLanguage)} $dispCustomer (${order.customerPhone})", fontSize = 13.sp)
-            Text("${L10n.t("order_address_label", currentLanguage)} $dispAddress", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "${L10n.t("order_address_label", currentLanguage)} $dispAddress (${order.normalizedFulfillment.getDisplayName(currentLanguage)})",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (order.deliveryPartnerName.isNotBlank()) {
+                Text("🚚 ${order.deliveryPartnerName} • ${order.deliveryPartnerPhone}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
 
             HorizontalDivider()
 
-            // Items
             order.items.forEach { itm ->
                 val dispItemName = com.example.data.datasource.NurseryTranslations.getOrderItemName(itm, currentLanguage)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -2159,59 +2444,75 @@ private fun SellerOrderFullCard(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    when (currentLanguage) {
-                        AppLanguage.BENGALI -> "মোট মূল্য (${L10n.t("order_payment_cod", currentLanguage)}):"
-                        AppLanguage.HINDI -> "कुल राशि (${L10n.t("order_payment_cod", currentLanguage)}):"
-                        AppLanguage.ENGLISH -> "Total (${L10n.t("order_payment_cod", currentLanguage)}):"
-                    },
-                    fontWeight = FontWeight.Bold
+                    "${L10n.t("order_payment_cod", currentLanguage)} (${order.paymentStatus}):",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
                 )
                 Text("₹${order.totalAmount.toInt()}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 16.sp)
             }
 
-            if (order.status == "ACCEPTED") {
-                Text(
-                    text = L10n.t("order_stock_reserved_notice", currentLanguage),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+            if (order.cancellationReason.isNotBlank()) {
+                Text(order.cancellationReason, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
             }
 
-            // Action Buttons based on status
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (order.status == "NEW") {
-                    Button(
-                        onClick = onAccept,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(L10n.t("btn_accept_order", currentLanguage), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                when (st) {
+                    NurseryOrderStatus.ORDER_PLACED -> {
+                        Button(
+                            onClick = onAccept,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text(L10n.t("btn_accept_order", currentLanguage)) }
+                        OutlinedButton(
+                            onClick = onReject,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text(L10n.t("nursery_seller_reject_btn", currentLanguage)) }
+                    }
+                    NurseryOrderStatus.SELLER_ACCEPTED -> {
+                        Button(onClick = onMarkPacking, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(8.dp)) {
+                            Text(NurseryOrderStatus.PACKING.getDisplayName(currentLanguage))
+                        }
+                    }
+                    NurseryOrderStatus.PACKING -> {
+                        Button(onClick = onMarkReady, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(8.dp)) {
+                            Text(L10n.t("nursery_mark_ready_btn", currentLanguage))
+                        }
+                    }
+                    else -> Unit
+                }
+
+                if (order.normalizedFulfillment == FulfillmentMode.HOME_DELIVERY &&
+                    st in setOf(NurseryOrderStatus.SELLER_ACCEPTED, NurseryOrderStatus.PACKING, NurseryOrderStatus.READY_FOR_DISPATCH)
+                ) {
+                    OutlinedButton(onClick = onAssignDriver, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(8.dp)) {
+                        Text(L10n.t("nursery_assign_driver_btn", currentLanguage))
                     }
                 }
-                if (order.status == "ACCEPTED") {
+
+                if (order.normalizedFulfillment == FulfillmentMode.SELF_PICKUP &&
+                    st == NurseryOrderStatus.READY_FOR_DISPATCH
+                ) {
                     Button(
-                        onClick = onComplete,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        onClick = onVerifySelfPickupOtp,
+                        modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.RoyalGreenEmerald, contentColor = Color.White),
                         shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(L10n.t("btn_complete_order", currentLanguage), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    ) { Text(L10n.t("nursery_verify_otp_deliver", currentLanguage)) }
                 }
-                if (order.status in listOf("NEW", "ACCEPTED")) {
+
+                if (st.canCustomerCancel && st != NurseryOrderStatus.ORDER_PLACED) {
                     OutlinedButton(
                         onClick = onCancel,
-                        modifier = Modifier.weight(0.8f).heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(L10n.t("btn_cancel_order", currentLanguage), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    ) { Text(L10n.t("btn_cancel_order", currentLanguage), fontSize = 12.sp) }
                 }
             }
         }
@@ -2227,7 +2528,16 @@ private fun SellerSalesHistoryTab(
     metrics: SellerDashboardMetrics,
     currentLanguage: AppLanguage
 ) {
-    val completedOrders = orders.filter { it.status in listOf("COMPLETED", "ACCEPTED") }
+    val completedOrders = orders.filter {
+        it.normalizedStatus in setOf(
+            NurseryOrderStatus.DELIVERED,
+            NurseryOrderStatus.SELLER_ACCEPTED,
+            NurseryOrderStatus.PACKING,
+            NurseryOrderStatus.READY_FOR_DISPATCH,
+            NurseryOrderStatus.PICKED_UP,
+            NurseryOrderStatus.OUT_FOR_DELIVERY
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -2295,7 +2605,7 @@ private fun SellerNotificationsTab(
     currentLanguage: AppLanguage
 ) {
     val lowStock = products.filter { it.freeStock in 0..5 }
-    val newOrders = orders.filter { it.status == "NEW" }
+    val newOrders = orders.filter { it.normalizedStatus == NurseryOrderStatus.ORDER_PLACED }
 
     LazyColumn(
         modifier = Modifier
@@ -2611,6 +2921,10 @@ private fun SellerEditProductDialog(
     var desc by remember { mutableStateOf(product.description) }
     var size by remember { mutableStateOf(product.plantSize) }
     var type by remember { mutableStateOf(product.plantType) }
+    var variety by remember { mutableStateOf(product.variety) }
+    var plantAge by remember { mutableStateOf(product.plantAge) }
+    var deliveryChargeText by remember { mutableStateOf(product.deliveryCharge.toInt().toString()) }
+    var serviceAreasText by remember { mutableStateOf(product.serviceAreasCsv) }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -2704,6 +3018,33 @@ private fun SellerEditProductDialog(
                         label = { Text(L10n.t("field_plant_type", currentLanguage)) },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = variety,
+                            onValueChange = { variety = it },
+                            label = { Text(L10n.t("nursery_variety_label", currentLanguage)) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = plantAge,
+                            onValueChange = { plantAge = it },
+                            label = { Text(L10n.t("nursery_plant_age_label", currentLanguage)) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = deliveryChargeText,
+                        onValueChange = { deliveryChargeText = it },
+                        label = { Text("${L10n.t("nursery_delivery_fee", currentLanguage)} (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = serviceAreasText,
+                        onValueChange = { serviceAreasText = it },
+                        label = { Text("Service Areas (comma separated)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     OutlinedTextField(
                         value = desc,
                         onValueChange = { desc = it },
@@ -2725,6 +3066,10 @@ private fun SellerEditProductDialog(
                             availableStock = stock.toLocalizedIntOrNull() ?: product.availableStock,
                             plantSize = size,
                             plantType = type,
+                            variety = variety.trim(),
+                            plantAge = plantAge.trim(),
+                            deliveryCharge = deliveryChargeText.toLocalizedDoubleOrNull() ?: product.deliveryCharge,
+                            serviceAreasCsv = serviceAreasText.trim(),
                             description = desc
                         )
                         onSave(updated)

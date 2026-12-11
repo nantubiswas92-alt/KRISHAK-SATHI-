@@ -22,6 +22,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -221,13 +222,23 @@ class FirestoreRepository(private val context: Context) {
         db.collection("produce_listings").add(payload).await()
     }
 
-    // Buyer Offers
+    // Buyer Offers (merged for both Farmer and Crop Buyer)
     fun observeBuyerOffers(userId: String): Flow<List<BuyerOffer>> {
         if (!isAuthorizedToObserveOwner(userId)) {
             return flowOf(emptyList())
         }
-        return db.collection("buyer_offers")
+        val asFarmerFlow = db.collection("buyer_offers")
             .whereEqualTo("farmerId", userId)
+            .snapshots()
+            .map { it.toObjects(BuyerOffer::class.java) }
+            .catch { e ->
+                val fsErr = e.findFirestoreException()
+                if (fsErr == null && e is CancellationException) throw e
+                Log.w(TAG, "Farmer offers observer deferred (${fsErr?.code ?: e.message})")
+                emit(emptyList())
+            }
+        val asBuyerFlow = db.collection("buyer_offers")
+            .whereEqualTo("buyerId", userId)
             .snapshots()
             .map { it.toObjects(BuyerOffer::class.java) }
             .catch { e ->
@@ -236,6 +247,11 @@ class FirestoreRepository(private val context: Context) {
                 Log.w(TAG, "Buyer offers observer deferred (${fsErr?.code ?: e.message})")
                 emit(emptyList())
             }
+        return combine(asFarmerFlow, asBuyerFlow) { farmerOffers, buyerOffers ->
+            (farmerOffers + buyerOffers)
+                .distinctBy { it.id }
+                .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+        }
     }
 
     suspend fun createBuyerOffer(offer: BuyerOffer) {
@@ -249,6 +265,7 @@ class FirestoreRepository(private val context: Context) {
             "buyerPhone" to offer.buyerPhone,
             "offeredPricePerUnit" to offer.offeredPricePerUnit,
             "status" to "PENDING",
+            "lastActionByUid" to uid,
             "notes" to offer.notes,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -256,10 +273,16 @@ class FirestoreRepository(private val context: Context) {
         db.collection("buyer_offers").add(payload).await()
     }
 
-    suspend fun updateOfferStatus(offerId: String, newStatus: String, counterPrice: Double? = null) {
-        requireUserId()
+    suspend fun updateOfferStatus(
+        offerId: String,
+        newStatus: String,
+        counterPrice: Double? = null,
+        actorUserId: String? = null
+    ) {
+        val uid = actorUserId?.takeIf { it.isNotBlank() } ?: requireUserId()
         val updates = mutableMapOf<String, Any>(
             "status" to newStatus,
+            "lastActionByUid" to uid,
             "updatedAt" to FieldValue.serverTimestamp()
         )
         if (counterPrice != null) {
@@ -268,21 +291,36 @@ class FirestoreRepository(private val context: Context) {
         db.collection("buyer_offers").document(offerId).update(updates).await()
     }
 
-    // Orders
+    // Orders (merged for both Farmer and Crop Buyer)
     fun observeOrders(userId: String): Flow<List<Order>> {
         if (!isAuthorizedToObserveOwner(userId)) {
             return flowOf(emptyList())
         }
-        return db.collection("orders")
+        val asFarmerFlow = db.collection("orders")
             .whereEqualTo("farmerId", userId)
             .snapshots()
             .map { it.toObjects(Order::class.java) }
             .catch { e ->
                 val fsErr = e.findFirestoreException()
                 if (fsErr == null && e is CancellationException) throw e
-                Log.w(TAG, "Orders observer deferred (${fsErr?.code ?: e.message})")
+                Log.w(TAG, "Farmer orders observer deferred (${fsErr?.code ?: e.message})")
                 emit(emptyList())
             }
+        val asBuyerFlow = db.collection("orders")
+            .whereEqualTo("buyerId", userId)
+            .snapshots()
+            .map { it.toObjects(Order::class.java) }
+            .catch { e ->
+                val fsErr = e.findFirestoreException()
+                if (fsErr == null && e is CancellationException) throw e
+                Log.w(TAG, "Buyer orders observer deferred (${fsErr?.code ?: e.message})")
+                emit(emptyList())
+            }
+        return combine(asFarmerFlow, asBuyerFlow) { farmerOrders, buyerOrders ->
+            (farmerOrders + buyerOrders)
+                .distinctBy { it.id }
+                .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+        }
     }
 
     suspend fun createOrderFromOffer(offer: BuyerOffer, listing: ProduceListing) {
@@ -292,7 +330,9 @@ class FirestoreRepository(private val context: Context) {
         val payload = hashMapOf<String, Any>(
             "listingId" to listing.id,
             "farmerId" to offer.farmerId,
+            "farmerName" to listing.farmerName,
             "buyerId" to offer.buyerId,
+            "buyerName" to offer.buyerName,
             "product" to listing.product,
             "quantity" to listing.quantity,
             "unit" to listing.unit,
@@ -304,8 +344,28 @@ class FirestoreRepository(private val context: Context) {
             "updatedAt" to FieldValue.serverTimestamp()
         )
         db.collection("orders").add(payload).await()
-        updateOfferStatus(offer.id, "ACCEPTED")
-        db.collection("produce_listings").document(listing.id).update("status", "SOLD").await()
+        updateOfferStatus(offer.id, "ACCEPTED", actorUserId = uid)
+        runCatching {
+            db.collection("produce_listings").document(listing.id).update("status", "SOLD").await()
+        }.onFailure {
+            Log.w(TAG, "Produce listing SOLD update deferred (${it.message})")
+        }
+    }
+
+    suspend fun updateCropOrderStatus(
+        orderId: String,
+        newStatus: String,
+        disputeReason: String = ""
+    ) {
+        requireUserId()
+        val updates = mutableMapOf<String, Any>(
+            "status" to newStatus,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (disputeReason.isNotBlank()) {
+            updates["disputeReason"] = disputeReason.trim().take(500)
+        }
+        db.collection("orders").document(orderId).update(updates).await()
     }
 
     // Expert Inquiries
@@ -327,19 +387,14 @@ class FirestoreRepository(private val context: Context) {
 
     suspend fun submitExpertInquiry(inquiry: ExpertInquiry, lang: AppLanguage = AppLanguage.BENGALI) {
         val uid = requireUserId()
-        val autoReply = when (lang) {
-            AppLanguage.BENGALI -> "কৃষি বিজ্ঞানী ডঃ সেন: আপনার বর্ণিত সমস্যা নিয়ন্ত্রণে সঠিক বায়ু চলাচল ও পরিমিত সেচ নিশ্চিত করুন। অনুমোদিত নিম তেল ৫ মিলি/লিটার স্প্রে করতে পারেন।"
-            AppLanguage.HINDI -> "कृषि वैज्ञानिक डॉ. सेन: आपकी समस्या के नियंत्रण के लिए सही वायु संचार और संतुलित सिंचाई सुनिश्चित करें। अनुशंसित नीम तेल 5 मिली/लीटर का छिड़काव कर सकते हैं।"
-            AppLanguage.ENGLISH -> "Agri Scientist Dr. Sen: To manage this issue, ensure proper airflow and balanced irrigation. You may spray recommended Neem Oil at 5 ml/litre of water."
-        }
         val payload = hashMapOf<String, Any>(
             "farmerId" to uid,
             "farmerName" to inquiry.farmerName,
             "crop" to inquiry.crop,
             "question" to inquiry.question,
             "photoUrl" to inquiry.photoUrl,
-            "status" to "ANSWERED",
-            "reply" to autoReply,
+            "status" to "OPEN",
+            "reply" to "",
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
